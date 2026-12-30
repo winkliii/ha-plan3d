@@ -1,0 +1,106 @@
+"""Checking and cleaning a floor plan sent by the phone app (RoomPlan, converted on the phone)."""
+
+from __future__ import annotations
+
+import math
+import re
+from typing import Any
+
+from homeassistant.util import slugify
+
+from .const import LISTS, MAX_ITEMS, MAX_NAME, MAX_ROOMS
+
+
+class PlanError(ValueError):
+    """The plan is not in the expected form."""
+
+
+def floor_id(name: str) -> str:
+    """Stable id from a floor name ("Parter" -> "parter")."""
+    fid = slugify(name.strip())[:32] if name and name.strip() else ""
+    if not fid or fid == "unknown":
+        raise PlanError("numele etajului lipsește")
+    return fid
+
+
+def valid_floor_id(fid: str) -> bool:
+    return bool(re.fullmatch(r"[a-z0-9_]{1,32}", fid or ""))
+
+
+def clean_name(name: Any, default: str = "") -> str:
+    text = str(name if name is not None else default).strip()
+    text = re.sub(r"[\x00-\x1f<>]", "", text)
+    return text[:MAX_NAME]
+
+
+def _nums(value: Any, count: int, what: str) -> list[float]:
+    if not isinstance(value, list) or len(value) != count:
+        raise PlanError(f"{what}: trebuie {count} numere")
+    out = []
+    for v in value:
+        if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v):
+            raise PlanError(f"{what}: valoare care nu e număr")
+        if abs(v) > 1000:
+            raise PlanError(f"{what}: valoare prea mare ({v})")
+        out.append(round(float(v), 4))
+    return out
+
+
+def _points(value: Any, what: str) -> list[list[float]]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > 200:
+        raise PlanError(f"{what}: listă de puncte greșită")
+    return [_nums(p, 3, what) for p in value]
+
+
+def clean_plan(raw: Any) -> dict[str, Any]:
+    """Return a clean copy of the plan or raise PlanError."""
+    if not isinstance(raw, dict):
+        raise PlanError("planul trebuie să fie un obiect JSON")
+    if raw.get("v") != 1:
+        raise PlanError("versiune de plan necunoscută")
+    plan: dict[str, Any] = {"v": 1}
+    total = 0
+    for key in LISTS:
+        items = raw.get(key) or []
+        if not isinstance(items, list):
+            raise PlanError(f"{key}: trebuie listă")
+        total += len(items)
+        if total > MAX_ITEMS:
+            raise PlanError("prea multe elemente în plan")
+        out = []
+        for i, item in enumerate(items):
+            if not isinstance(item, dict):
+                raise PlanError(f"{key}[{i}]: trebuie obiect")
+            what = f"{key}[{i}]"
+            el: dict[str, Any] = {}
+            if key == "podele":
+                el["pc"] = _points(item.get("pc"), what)
+                if len(el["pc"]) < 3:
+                    raise PlanError(f"{what}: podeaua are nevoie de cel puțin 3 colțuri")
+            else:
+                el["t"] = _nums(item.get("t"), 16, what)
+                el["d"] = _nums(item.get("d"), 3, what)
+            if key == "obiecte":
+                el["c"] = re.sub(r"[^a-zA-Z_]", "", str(item.get("c") or "obiect"))[:30] or "obiect"
+            if key == "usi" and item.get("deschisa") is True:
+                el["deschisa"] = True
+            out.append(el)
+        plan[key] = out
+    rooms = raw.get("camere") or []
+    if not isinstance(rooms, list) or len(rooms) > MAX_ROOMS:
+        raise PlanError("camere: listă greșită")
+    plan["camere"] = []
+    for i, room in enumerate(rooms):
+        if not isinstance(room, dict):
+            raise PlanError(f"camere[{i}]: trebuie obiect")
+        plan["camere"].append(
+            {
+                "nume": clean_name(room.get("nume"), f"Camera {i + 1}") or f"Camera {i + 1}",
+                "c": _nums(room.get("c"), 3, f"camere[{i}]"),
+            }
+        )
+    if not plan["pereti"] and not plan["podele"]:
+        raise PlanError("planul nu are nici pereți, nici podea")
+    return plan

@@ -1,0 +1,98 @@
+import ARKit
+import Foundation
+import RoomPlan
+import SwiftUI
+
+struct CameraScanata: Identifiable {
+    let id = UUID()
+    var nume: String
+    let camera: CapturedRoom
+}
+
+@MainActor
+final class Stare: ObservableObject {
+    enum Pas: Equatable { case asteapta, verific, gata, scanez, trimit, trimis(Int), eroare(String) }
+
+    @Published var cerere: Cerere?
+    @Published var pas: Pas = .asteapta
+    @Published var camere: [CameraScanata] = []
+    @Published var deNumit: CapturedRoom?
+
+    /// One AR session for all rooms of a floor: the rooms stay in the same coordinates.
+    private(set) var sesiune = ARSession()
+
+    static var areLidar: Bool { RoomCaptureSession.isSupported }
+
+    func deschide(_ url: URL) {
+        guard let c = Cerere(url: url) else {
+            pas = .eroare("Legătura nu e bună. Deschide-o din nou din Home Assistant (cardul Plan 3D → 📱 Scanează).")
+            return
+        }
+        if c != cerere {
+            camere = []
+            sesiune.pause()
+            sesiune = ARSession()
+        }
+        cerere = c
+        Task { await verifica() }
+    }
+
+    func verifica() async {
+        guard let c = cerere else { return }
+        pas = .verific
+        do {
+            var r = URLRequest(url: c.adresa)
+            r.timeoutInterval = 15
+            let (_, raspuns) = try await URLSession.shared.data(for: r)
+            let cod = (raspuns as? HTTPURLResponse)?.statusCode ?? 0
+            pas = cod == 200 ? .gata : .eroare(cod == 403
+                ? "Codul a expirat sau a fost folosit. Apasă din nou 📱 Scanează în Home Assistant."
+                : "Home Assistant a răspuns cu \(cod). E instalată integrarea Plan 3D?")
+        } catch {
+            pas = .eroare("Nu ajung la Home Assistant (\(c.ha.host() ?? "")): \(error.localizedDescription). Ești pe Wi-Fi-ul de acasă?")
+        }
+    }
+
+    func cameraGata(_ camera: CapturedRoom) {
+        pas = .gata
+        // The name prompt waits for the scan screen to close (two presentations at once get dropped).
+        Task {
+            try? await Task.sleep(for: .milliseconds(700))
+            deNumit = camera
+        }
+    }
+
+    func numeste(_ nume: String) {
+        guard let cam = deNumit else { return }
+        let n = nume.trimmingCharacters(in: .whitespaces)
+        camere.append(CameraScanata(nume: n.isEmpty ? "Camera \(camere.count + 1)" : n, camera: cam))
+        deNumit = nil
+    }
+
+    func sterge(_ idx: IndexSet) { camere.remove(atOffsets: idx) }
+
+    func trimite() async {
+        guard let c = cerere, !camere.isEmpty else { return }
+        pas = .trimit
+        do {
+            let plan = try await Export.plan(camere)
+            let corp = try JSONSerialization.data(withJSONObject: ["nume": c.nume, "plan": plan])
+            var r = URLRequest(url: c.adresa)
+            r.httpMethod = "POST"
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            r.httpBody = corp
+            r.timeoutInterval = 60
+            let (date, raspuns) = try await URLSession.shared.data(for: r)
+            let cod = (raspuns as? HTTPURLResponse)?.statusCode ?? 0
+            if cod == 200 {
+                sesiune.pause()
+                pas = .trimis(camere.count)
+            } else {
+                let msg = (try? JSONSerialization.jsonObject(with: date) as? [String: Any])?["message"] as? String
+                pas = .eroare("Home Assistant a refuzat planul (\(cod)): \(msg ?? "")")
+            }
+        } catch {
+            pas = .eroare("Nu s-a trimis: \(error.localizedDescription). Camerele scanate rămân, poți încerca din nou.")
+        }
+    }
+}

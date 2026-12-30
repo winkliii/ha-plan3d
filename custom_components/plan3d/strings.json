@@ -1,0 +1,14 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Plan 3D",
+        "description": "Adds the 3D plan card. Floors are scanned with the Plan 3D iPhone app (LiDAR), from the 📱 Scan button on the card."
+      }
+    },
+    "abort": {
+      "already_configured": "Plan 3D is already added.",
+      "single_instance_allowed": "Plan 3D is already added."
+    }
+  }
+}

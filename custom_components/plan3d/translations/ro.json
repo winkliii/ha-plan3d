@@ -1,0 +1,14 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Plan 3D",
+        "description": "Adaugă cardul cu planul 3D. Etajele se scanează cu aplicația Plan 3D de pe iPhone (LiDAR), din butonul 📱 Scanează de pe card."
+      }
+    },
+    "abort": {
+      "already_configured": "Plan 3D e deja adăugat.",
+      "single_instance_allowed": "Plan 3D e deja adăugat."
+    }
+  }
+}

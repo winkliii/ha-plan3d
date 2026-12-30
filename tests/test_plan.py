@@ -1,0 +1,54 @@
+"""Cleaning the plan sent by the phone."""
+
+from __future__ import annotations
+
+import pytest
+
+from custom_components.plan3d.plan import PlanError, clean_plan, floor_id
+
+from .conftest import sample_plan
+
+
+def test_clean_keeps_the_plan():
+    plan = clean_plan(sample_plan())
+    assert len(plan["pereti"]) == 2
+    assert plan["usi"][0]["deschisa"] is True
+    assert plan["obiecte"][0]["c"] == "table"
+    assert plan["camere"] == [{"nume": "Living", "c": [0.0, 0.0, 0.0]}]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda p: p.update(v=2),
+        lambda p: p["pereti"][0].update(t=[1, 2, 3]),
+        lambda p: p["pereti"][0].update(d=[1, "x", 2]),
+        lambda p: p["pereti"][0].update(d=[1, float("nan"), 2]),
+        lambda p: p["pereti"][0].update(d=[1, 5000, 2]),
+        lambda p: p["podele"][0].update(pc=[[0, 0, 0]]),
+        lambda p: p.update(pereti=[], podele=[]),
+        lambda p: p.update(pereti=[{"t": [0] * 16, "d": [1, 1, 0]}] * 6000),
+        lambda p: p.update(camere="x"),
+    ],
+)
+def test_bad_plans_are_refused(change):
+    plan = sample_plan()
+    change(plan)
+    with pytest.raises(PlanError):
+        clean_plan(plan)
+
+
+def test_names_are_cleaned():
+    plan = sample_plan()
+    plan["camere"][0]["nume"] = "<script>Living</script>" + "x" * 100
+    plan["obiecte"][0]["c"] = "ta<b>le!"
+    clean = clean_plan(plan)
+    assert "<" not in clean["camere"][0]["nume"] and len(clean["camere"][0]["nume"]) <= 60
+    assert clean["obiecte"][0]["c"] == "table"
+
+
+def test_floor_id():
+    assert floor_id("Etaj 1") == "etaj_1"
+    assert floor_id("Mansardă") == "mansarda"
+    with pytest.raises(PlanError):
+        floor_id("  ")
