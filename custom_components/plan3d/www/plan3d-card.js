@@ -3,7 +3,7 @@
 // de o singură folosință (plan3d/cod) și deschide aplicația pe telefon. Merge și cu un fișier GLB / OBJ (config modele: [{nume, url}]).
 // Config: type: custom:plan3d-card, id: casa, titlu, inaltime: 560, taietura: 80, doar_iconite, fara_comutare, puncte: [{e, m, p:[x,y,z], n}].
 // Punctele se pun din card: „✎ Pune entități” → clic pe plan → alegi entitatea → „Salvează” (scrie în configul tabloului).
-const P3_VER = "0.1.0";
+const P3_VER = "0.1.1";
 const P3_COMUTA = ["light", "switch", "input_boolean", "fan"];
 const P3_DOMENII = ["light", "switch", "input_boolean", "fan", "sensor", "binary_sensor", "climate", "cover", "lock", "media_player", "camera", "valve"];
 const P3_ICON = { light: "mdi:lightbulb", switch: "mdi:toggle-switch-variant", input_boolean: "mdi:toggle-switch-variant", fan: "mdi:fan",
@@ -135,7 +135,7 @@ class Plan3dCard extends HTMLElement {
       const T = await import(this._abs(lib) + (lib.includes("?") ? "" : "?v=" + P3_VER));
       this._T = T;
     } catch (e) {
-      this._msg.innerHTML = `Nu găsesc biblioteca 3D (<code>${this._esc(this._c.lib || "/plan3d_static/plan3d-three.js")}</code>).<br>${this._esc(e.message || e)}`;
+      this._msg.innerHTML = "<div>" + (`Nu găsesc biblioteca 3D (<code>${this._esc(this._c.lib || "/plan3d_static/plan3d-three.js")}</code>).<br>${this._esc(e.message || e)}`) + "</div>";
       return;
     }
     const T = this._T;
@@ -190,9 +190,9 @@ class Plan3dCard extends HTMLElement {
     if (this._obiect) { this._scena.remove(this._obiect); this._obiect = null; }
     const m = this._modele.find(x => x.k === this._m);
     if (!m) {
-      this._msg.innerHTML = this._areInt
+      this._msg.innerHTML = "<div>" + (this._areInt
         ? (this._h.user && this._h.user.is_admin ? "Încă nu e scanat niciun etaj.<br>Apasă <b>📱 Scanează</b> de pe iPhone." : "Încă nu e scanat niciun etaj.")
-        : "Nu găsesc integrarea Plan 3D și nici un fișier la <code>modele</code>.";
+        : "Nu găsesc integrarea Plan 3D și nici un fișier la <code>modele</code>.") + "</div>";
       this._msg.hidden = false; this._box = null; this._camere = []; this._facPunctele(); return;
     }
     this._msg.textContent = "Se încarcă planul…"; this._msg.hidden = false;
@@ -231,7 +231,7 @@ class Plan3dCard extends HTMLElement {
       this._facPunctele();
     } catch (e) {
       if (nr !== this._nrIncarcare) return;
-      this._msg.innerHTML = `Nu pot încărca <code>${this._esc(m.url || m.nume)}</code>.<br>${this._esc(e.message || e)}`;
+      this._msg.innerHTML = "<div>" + (`Nu pot încărca <code>${this._esc(m.url || m.nume)}</code>.<br>${this._esc(e.message || e)}`) + "</div>";
       this._msg.hidden = false;
     }
   }
