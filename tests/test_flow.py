@@ -31,7 +31,11 @@ async def test_card_and_library_are_served(hass, hass_client, setup_plan3d):
 
     assert CARD_URL in hass.data[DATA_EXTRA_MODULE_URL].urls
     client = await hass_client()
-    for name, text in (("plan3d-card.js", "plan3d-card"), ("plan3d-three.js", "WebGLRenderer")):
+    for name, text in (
+        ("plan3d-card.js", "plan3d-card"),
+        ("plan3d-three.js", "WebGLRenderer"),
+        ("deschide.html", "plan3d://scan"),
+    ):
         resp = await client.get(f"{STATIC_URL}/{name}")
         assert resp.status == 200
         assert text in await resp.text()

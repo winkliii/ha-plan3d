@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plan 3D</title>
+<style>body{font-family:-apple-system,system-ui,sans-serif;margin:0;padding:48px 24px;text-align:center;background:#f4f3fb;color:#222}
+a.b{display:inline-block;margin-top:18px;padding:16px 26px;border-radius:14px;background:#534AB7;color:#fff;font-size:18px;font-weight:600;text-decoration:none}
+p{line-height:1.5;color:#555}</style></head>
+<body>
+<h2>Plan 3D</h2>
+<p>Se deschide aplicația de scanare…<br>Dacă Safari întreabă, apasă <b>Deschide</b>.</p>
+<a class="b" id="a" href="#">Deschide aplicația Plan 3D</a>
+<p id="n" style="font-size:13px;margin-top:28px">Dacă nu se întâmplă nimic: aplicația Plan 3D Casă nu e instalată (TestFlight).</p>
+<script>
+// Passes the query string from the dashboard card on to the app: plan3d://scan?ha=…&cod=…&etaj=…&nume=…
+var q = location.search && /^\?[A-Za-z0-9%._~=&+-]*$/.test(location.search) ? location.search : "";
+var u = "plan3d://scan" + q;
+document.getElementById("a").href = u;
+if (q) setTimeout(function () { location.href = u; }, 150);
+</script>
+</body></html>

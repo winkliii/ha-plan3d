@@ -3,7 +3,7 @@
 // de o singură folosință (plan3d/cod) și deschide aplicația pe telefon. Merge și cu un fișier GLB / OBJ (config modele: [{nume, url}]).
 // Config: type: custom:plan3d-card, id: casa, titlu, inaltime: 560, taietura: 80, doar_iconite, fara_comutare, puncte: [{e, m, p:[x,y,z], n}].
 // Punctele se pun din card: „✎ Pune entități” → clic pe plan → alegi entitatea → „Salvează” (scrie în configul tabloului).
-const P3_VER = "0.1.1";
+const P3_VER = "0.1.2";
 const P3_COMUTA = ["light", "switch", "input_boolean", "fan"];
 const P3_DOMENII = ["light", "switch", "input_boolean", "fan", "sensor", "binary_sensor", "climate", "cover", "lock", "media_player", "camera", "valve"];
 const P3_ICON = { light: "mdi:lightbulb", switch: "mdi:toggle-switch-variant", input_boolean: "mdi:toggle-switch-variant", fan: "mdi:fan",
@@ -348,7 +348,10 @@ class Plan3dCard extends HTMLElement {
         const q = new URLSearchParams({ ha: location.origin, cod: r.cod, etaj: r.etaj, nume: r.nume });
         const link = `${r.schema || "plan3d"}://scan?${q.toString()}`;
         const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-        zona.innerHTML = `<a class="mare" href="${this._esc(link)}">Deschide aplicația Plan 3D</a>
+        // Aplicația Home Assistant de pe iPhone nu deschide direct plan3d://: trecem printr-o pagină deschisă în Safari.
+        const pagina = `${location.origin}/plan3d_static/deschide.html?${q.toString()}`;
+        zona.innerHTML = `<a class="mare" href="${this._esc(pagina)}" target="_blank" rel="noopener">Deschide aplicația Plan 3D</a>
+          <span class="nota">Se deschide Safari; la întrebare apasă „Deschide”. <a href="${this._esc(link)}">Direct</a></span>
           <ol><li>Scanezi cameră cu cameră (mergi încet, telefonul spre pereți).</li><li>După fiecare cameră îi dai numele.</li>
           <li>La „Gata, trimite”, planul vine singur aici.</li></ol>
           <span class="nota">Codul e valabil o oră, pentru „${this._esc(r.nume)}”.${ios ? "" : " Deschide cardul de pe iPhone-ul cu LiDAR (Pro)."}</span>`;
