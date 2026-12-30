@@ -3,7 +3,7 @@
 // de o singură folosință (plan3d/cod) și deschide aplicația pe telefon. Merge și cu un fișier GLB / OBJ (config modele: [{nume, url}]).
 // Config: type: custom:plan3d-card, id: casa, titlu, inaltime: 560, taietura: 80, doar_iconite, fara_comutare, puncte: [{e, m, p:[x,y,z], n}].
 // Punctele se pun din card: „✎ Pune entități” → clic pe plan → alegi entitatea → „Salvează” (scrie în configul tabloului).
-const P3_VER = "0.1.2";
+const P3_VER = "0.1.3";
 const P3_COMUTA = ["light", "switch", "input_boolean", "fan"];
 const P3_DOMENII = ["light", "switch", "input_boolean", "fan", "sensor", "binary_sensor", "climate", "cover", "lock", "media_player", "camera", "valve"];
 const P3_ICON = { light: "mdi:lightbulb", switch: "mdi:toggle-switch-variant", input_boolean: "mdi:toggle-switch-variant", fan: "mdi:fan",
@@ -121,7 +121,11 @@ class Plan3dCard extends HTMLElement {
     r.querySelector(".b-sv").onclick = () => this._salveaza();
     r.querySelector(".b-rn").onclick = () => { this._puncte = JSON.parse(JSON.stringify(this._c.puncte || [])); this._comutaEditarea(false); };
     const taie = r.querySelector(".taie");
-    taie.oninput = () => { this._taie = +taie.value; this._aplicaTaietura(); this._cere(); };
+    taie.oninput = () => {
+      this._taie = +taie.value; this._aplicaTaietura();
+      if (this._planRp) { clearTimeout(this._tRp); this._tRp = setTimeout(() => this._redesenRp(), 60); }
+      this._cere();
+    };
     this._taie = +taie.value;
     this._pornesteThree();
   }
@@ -134,6 +138,7 @@ class Plan3dCard extends HTMLElement {
       const lib = this._c.lib || "/plan3d_static/plan3d-three.js";
       const T = await import(this._abs(lib) + (lib.includes("?") ? "" : "?v=" + P3_VER));
       this._T = T;
+      this._desen = (await import(this._abs("/plan3d_static/plan3d-desen.js") + "?v=" + P3_VER)).deseneazaPlan;
     } catch (e) {
       this._msg.innerHTML = "<div>" + (`Nu găsesc biblioteca 3D (<code>${this._esc(this._c.lib || "/plan3d_static/plan3d-three.js")}</code>).<br>${this._esc(e.message || e)}`) + "</div>";
       return;
@@ -143,12 +148,19 @@ class Plan3dCard extends HTMLElement {
     ren.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     ren.outputColorSpace = T.SRGBColorSpace;
     ren.localClippingEnabled = true;
+    ren.toneMapping = T.ACESFilmicToneMapping; ren.toneMappingExposure = 1.05;
+    ren.shadowMap.enabled = true; ren.shadowMap.type = T.PCFSoftShadowMap;
     this._ren = ren;
     this._sc.insertBefore(ren.domElement, this._lay);
     const scena = new T.Scene();
     this._scena = scena;
-    scena.add(new T.HemisphereLight(0xffffff, 0x8a8070, 1.6));
-    const soare = new T.DirectionalLight(0xffffff, 1.4); soare.position.set(6, 12, 8); scena.add(soare);
+    const pm = new T.PMREMGenerator(ren);
+    scena.environment = pm.fromScene(new T.RoomEnvironment(), 0.04).texture;
+    scena.environmentIntensity = 0.55;
+    scena.add(new T.HemisphereLight(0xffffff, 0x8a8070, 0.9));
+    const soare = new T.DirectionalLight(0xfff4e6, 2.2); soare.position.set(7, 14, 5);
+    soare.castShadow = true; soare.shadow.mapSize.set(2048, 2048); soare.shadow.bias = -0.0004; soare.shadow.normalBias = 0.02;
+    scena.add(soare); scena.add(soare.target); this._soare = soare;
     this._cam = new T.PerspectiveCamera(45, 1, 0.05, 500);
     this._ctl = new T.OrbitControls(this._cam, ren.domElement);
     this._ctl.enableDamping = false;
@@ -202,8 +214,9 @@ class Plan3dCard extends HTMLElement {
       if (m.rp) {
         const r = await this._h.callWS({ type: "plan3d/plan", etaj: m.id });
         if (nr !== this._nrIncarcare) return;
-        obj = this._desenPlan(r.plan || {});
-        this._camere = r.plan && r.plan.camere || [];
+        this._planRp = r.plan || {};
+        obj = this._desenRp();
+        this._camere = this._planRp.camere || [];
       } else {
         const url = this._abs(m.url);
         const fel = m.url.toLowerCase().split("?")[0].endsWith(".obj") ? "obj" : "glb";
@@ -211,10 +224,10 @@ class Plan3dCard extends HTMLElement {
           const L = fel === "obj" ? new T.OBJLoader() : new T.GLTFLoader();
           L.load(url, r => da(fel === "obj" ? r : r.scene), undefined, nu);
         });
-        this._camere = [];
+        this._camere = []; this._planRp = null; this._loc = null;
       }
       if (nr !== this._nrIncarcare) return;
-      obj.traverse(o => {
+      if (!m.rp) obj.traverse(o => {
         if (!o.isMesh) return;
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         mats.forEach(mt => { if (!mt) return; mt.side = T.DoubleSide; mt.clippingPlanes = [this._plan]; mt.clipShadows = true; mt.needsUpdate = true; });
@@ -223,8 +236,9 @@ class Plan3dCard extends HTMLElement {
       this._obiect = obj;
       this._scena.add(obj);
       obj.updateMatrixWorld(true);
-      const box = new T.Box3().setFromObject(obj);
+      const box = new T.Box3().setFromObject(obj, true);
       this._box = box;
+      this._potrivesteUmbra();
       this._msg.hidden = true;
       this._aplicaTaietura();
       this._vedere("3d");
@@ -239,16 +253,23 @@ class Plan3dCard extends HTMLElement {
   _aplicaTaietura() {
     const tv = this._root.querySelector(".tv");
     if (!this._box) { tv.textContent = ""; return; }
+    if (this._planRp) {
+      // planul scanat se taie în geometrie (pereți cu capac), nu cu planul de tăiere: mobila rămâne întreagă
+      const y = this._hRp * (this._taie / 100);
+      this._plan.constant = 1e6; this._taieY = this._taie >= 100 ? 1e6 : y;
+      tv.textContent = this._taie >= 100 ? "fără" : y.toFixed(2).replace(".", ",") + " m";
+      return;
+    }
     const y0 = this._box.min.y, y1 = this._box.max.y;
     const y = y0 + (y1 - y0) * (this._taie / 100);
-    this._plan.constant = this._taie >= 100 ? 1e6 : y;
+    this._plan.constant = this._taie >= 100 ? 1e6 : y; this._taieY = this._plan.constant;
     tv.textContent = this._taie >= 100 ? "fără" : (y - y0).toFixed(2).replace(".", ",") + " m";
   }
 
   _vedere(v) {
     if (!this._box || !this._T) return;
     const T = this._T, c = this._box.getCenter(new T.Vector3()), s = this._box.getSize(new T.Vector3());
-    const d = Math.max(s.x, s.z, 3) * 1.25;
+    const d = Math.max(s.x, s.z, 3) * 0.95;
     this._ctl.target.copy(c);
     if (v === "sus") this._cam.position.set(c.x, c.y + d * 1.35, c.z + 0.001);
     else this._cam.position.set(c.x + d * 0.75, c.y + d * 0.9, c.z + d * 0.9);
@@ -269,51 +290,41 @@ class Plan3dCard extends HTMLElement {
     this._pozitioneaza();
   }
 
-  // --- planul RoomPlan: pereți, uși, ferestre, mobilă (cutii), podele (poligoane) ---
-  _desenPlan(plan) {
-    const T = this._T, g = new T.Group();
-    const mat = (c, o = {}) => new T.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.85, metalness: 0 }, o));
-    const mPerete = mat("#f1ede6"), mUsa = mat("#9a6a45"), mFer = mat("#8fd0ff", { transparent: true, opacity: 0.45 }), mPod = mat("#d8cdbb");
-    const linii = new T.LineBasicMaterial({ color: "#6f6a62" });
-    const CUL = { bed: "#9b8ec4", sofa: "#c98b6b", table: "#b08b5a", chair: "#c9a77c", storage: "#8f9aa3", refrigerator: "#dfe6ea", oven: "#5b5b5b",
-      stove: "#5b5b5b", sink: "#e5eef3", bathtub: "#e5eef3", toilet: "#eef3f6", television: "#2b2b2b", washerDryer: "#cfd4dd", dishwasher: "#bfc4c9",
-      fireplace: "#a2564a", stairs: "#9c9c9c" };
-    const matrice = t => {
-      const m = new T.Matrix4();
-      if (Array.isArray(t) && t.length === 16) m.fromArray(t);
-      return m;
-    };
-    const cutie = (el, grosime, material, muchii) => {
-      const d = el.d || [0, 0, 0];
-      const geo = new T.BoxGeometry(Math.max(d[0], 0.01), Math.max(d[1], 0.01), Math.max(d[2] || 0, grosime));
-      const me = new T.Mesh(geo, material);
-      me.matrixAutoUpdate = false; me.matrix.copy(matrice(el.t));
-      g.add(me);
-      if (muchii) {
-        const l = new T.LineSegments(new T.EdgesGeometry(geo), linii);
-        l.matrixAutoUpdate = false; l.matrix.copy(me.matrix); g.add(l);
-      }
-    };
-    for (const p of plan.podele || []) {
-      if (!p.pc || p.pc.length < 3) continue;
-      const sh = new T.Shape(p.pc.map(v => new T.Vector2(v[0], -v[2])));
-      const me = new T.Mesh(new T.ShapeGeometry(sh), mPod);
-      me.rotation.x = -Math.PI / 2;
-      me.position.y = p.pc.reduce((a, v) => a + v[1], 0) / p.pc.length - 0.005;
-      g.add(me);
-    }
-    for (const w of plan.pereti || []) cutie(w, 0.1, mPerete, true);
-    for (const u of plan.usi || []) cutie(u, 0.14, mUsa, false);
-    for (const f of plan.ferestre || []) cutie(f, 0.14, mFer, false);
-    for (const o of plan.obiecte || []) cutie(o, 0.02, mat(CUL[o.c] || "#b8b8b8"), true);
-    // fără podele (scanare veche): o podea gri sub tot
-    if (!(plan.podele || []).length && g.children.length) {
-      g.updateMatrixWorld(true);
-      const b = new T.Box3().setFromObject(g), s = b.getSize(new T.Vector3()), c = b.getCenter(new T.Vector3());
-      const me = new T.Mesh(new T.PlaneGeometry(s.x + 0.4, s.z + 0.4), mPod);
-      me.rotation.x = -Math.PI / 2; me.position.set(c.x, b.min.y - 0.005, c.z); g.add(me);
-    }
-    return g;
+  // --- planul RoomPlan: desenat de plan3d-desen.js (pereți cu goluri, uși, ferestre, mobilă pe categorii) ---
+  _desenRp() {
+    const pl = this._planRp || {};
+    this._hRp = Math.max(1, ...(pl.pereti || []).map(w => (w.d && w.d[1]) || 0));
+    const taie = this._taie >= 100 ? null : this._hRp * (this._taie / 100);
+    const r = this._desen(this._T, pl, { taie });
+    this._loc = r.continut;
+    return r.grup;
+  }
+
+  _redesenRp() {
+    if (!this._planRp || !this._obiect) return;
+    const vechi = this._obiect;
+    const nou = this._desenRp();
+    this._scena.remove(vechi);
+    vechi.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+    this._obiect = nou; this._scena.add(nou); nou.updateMatrixWorld(true);
+    this._cere();
+  }
+
+  _potrivesteUmbra() {
+    if (!this._soare || !this._box) return;
+    const T = this._T, c = this._box.getCenter(new T.Vector3()), s = this._box.getSize(new T.Vector3());
+    const r = Math.max(s.x, s.z) * 0.75 + 1;
+    this._soare.target.position.copy(c);
+    this._soare.position.set(c.x + r * 0.6, c.y + r * 1.6, c.z + r * 0.35);
+    const cam = this._soare.shadow.camera;
+    cam.left = cam.bottom = -r; cam.right = cam.top = r; cam.near = 0.5; cam.far = r * 4;
+    cam.updateProjectionMatrix();
+  }
+
+  // punctele salvate sunt în coordonatele planului scanat; pe ecran planul e rotit și centrat
+  _inLume(p, v) {
+    v.set(p[0], p[1], p[2]);
+    return this._loc ? this._loc.localToWorld(v) : v;
   }
 
   // --- scanarea: cod de o singură folosință + legătura care deschide aplicația pe iPhone ---
@@ -417,7 +428,7 @@ class Plan3dCard extends HTMLElement {
       x.d.title = (st && st.attributes.friendly_name || x.p.e) + (st ? " — " + st.state : "");
       if (T && this._becuri && b < this._becuri.length && x.p.e.startsWith("light.") && st && st.state === "on" && x.p.p) {
         const l = this._becuri[b++];
-        l.position.set(x.p.p[0], x.p.p[1], x.p.p[2]);
+        this._inLume(x.p.p, l.position);
         const rgb = st.attributes.rgb_color;
         l.color.set(rgb ? `rgb(${rgb[0]},${rgb[1]},${rgb[2]})` : "#ffc46b");
         l.intensity = 1.2 + 2.2 * ((st.attributes.brightness ?? 255) / 255);
@@ -433,7 +444,8 @@ class Plan3dCard extends HTMLElement {
     for (const x of [...(this._elCam || []), ...this._el]) {
       if (!x.p.p) { x.d.style.display = "none"; continue; }
       // ce e deasupra tăieturii (becuri pe tavan) coboară la tăietură, ca să se vadă
-      v.set(x.p.p[0], this._taie < 100 ? Math.min(x.p.p[1], this._plan.constant) : x.p.p[1], x.p.p[2]);
+      this._inLume(x.p.p, v);
+      if (this._taie < 100) v.y = Math.min(v.y, this._taieY);
       const taiat = false;
       v.project(this._cam);
       const vizibil = v.z < 1 && v.z > -1 && !taiat;
@@ -476,10 +488,11 @@ class Plan3dCard extends HTMLElement {
       const T = this._T, rc = el.getBoundingClientRect();
       const m = new T.Vector2(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
       const ray = new T.Raycaster(); ray.setFromCamera(m, this._cam);
-      const hit = ray.intersectObject(this._obiect, true).find(x => this._taie >= 100 || x.point.y <= this._plan.constant + 0.001);
+      const hit = ray.intersectObject(this._obiect, true).find(x => this._planRp || this._taie >= 100 || x.point.y <= this._plan.constant + 0.001);
       if (!hit) return;
       const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new T.Vector3(0, 1, 0);
       const pt = hit.point.clone().addScaledVector(n, 0.08);
+      if (this._loc) this._loc.worldToLocal(pt);
       this._fereastraNoua([+pt.x.toFixed(3), +pt.y.toFixed(3), +pt.z.toFixed(3)]);
     });
   }

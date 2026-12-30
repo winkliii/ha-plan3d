@@ -1,0 +1,331 @@
+// plan3d-desen.js: desenează un plan RoomPlan (formatul v1 din integrarea plan3d) ca o machetă:
+// pereți groși cu goluri pentru uși / ferestre, tăiați la înălțimea aleasă (capac închis la culoare), podea de parchet,
+// mobilă modelată pe categorii (pat, canapea, scaun, masă, dulap, WC, chiuvetă, cadă, TV, frigider, aragaz, mașină de spălat, scări).
+// deseneazaPlan(T, plan, { taie: înălțimea tăieturii în m de la podea, sau null }) → { grup, continut, podea }
+//   grup: rădăcina (rotită ca pereții să stea drept pe ecran, centrată); continut: coordonatele planului (cele salvate la puncte).
+
+const C = {
+  perete: "#f4f2ee", capac: "#3f444c", capacIntreg: "#d8d4cc", podea: "#c9a77c", podeaMargine: "#8d7a64",
+  usa: "#a27a55", toc: "#ffffff", sticla: "#9fd6f5", lemn: "#b98a5e", lemnDeschis: "#d9b98f", alb: "#fbfbf9",
+  textil: "#7d8fb3", patura: "#a9b9d6", perna: "#ffffff", canapea: "#8a96a8", ceramica: "#ffffff", inox: "#c9ced4",
+  negru: "#1d1f23", ecran: "#2b3a55", dulap: "#e9e4dc", maner: "#9a9ea6", gri: "#b9b9b9",
+};
+
+export function deseneazaPlan(T, plan, opt = {}) {
+  const mats = {};
+  const M = (cul, extra = {}) => {
+    const k = cul + JSON.stringify(extra);
+    return mats[k] || (mats[k] = new T.MeshStandardMaterial(Object.assign({ color: cul, roughness: 0.8, metalness: 0 }, extra)));
+  };
+  const grup = new T.Group(), continut = new T.Group();
+  grup.add(continut);
+  const mat4 = t => { const m = new T.Matrix4(); if (Array.isArray(t) && t.length === 16) m.fromArray(t); return m; };
+  const umbre = o => { o.traverse(x => { if (x.isMesh) { x.castShadow = true; x.receiveShadow = true; } }); return o; };
+
+  // --- podeaua: înălțimea ei e baza tuturor celorlalte ---
+  const pod = (plan.podele || []).filter(p => p.pc && p.pc.length >= 3);
+  const yPodea = pod.length ? Math.min(...pod.map(p => Math.min(...p.pc.map(v => v[1]))))
+    : Math.min(0, ...(plan.pereti || []).map(w => mat4(w.t).elements[13] - (w.d ? w.d[1] / 2 : 0)));
+  const taieY = opt.taie == null ? Infinity : yPodea + opt.taie;
+
+  const parchet = texturaParchet(T);
+  for (const p of pod) {
+    const sh = new T.Shape(p.pc.map(v => new T.Vector2(v[0], -v[2])));
+    const geo = new T.ExtrudeGeometry(sh, { depth: 0.12, bevelEnabled: false });
+    const me = new T.Mesh(geo, [M("#ffffff", { map: parchet, roughness: 0.6 }), M(C.podeaMargine)]);
+    me.rotation.x = -Math.PI / 2;
+    me.position.y = yPodea - 0.12;
+    me.receiveShadow = true;
+    continut.add(me);
+  }
+
+  // --- pereții, cu golurile ușilor, ferestrelor și deschiderilor ---
+  const goluri = [
+    ...(plan.usi || []).map(x => ({ ...x, fel: "usa" })),
+    ...(plan.ferestre || []).map(x => ({ ...x, fel: "fereastra" })),
+    ...(plan.deschideri || []).map(x => ({ ...x, fel: "gol" })),
+  ].map(g => ({ ...g, m: mat4(g.t) }));
+  const folosite = new Set();
+  const pereti = (plan.pereti || []).map(w => ({ ...w, m: mat4(w.t) }));
+  for (const w of pereti) {
+    const L = w.d[0], H = w.d[1], gros = Math.max(w.d[2] || 0, 0.12);
+    const inv = w.m.clone().invert();
+    const ax = new T.Vector3().setFromMatrixColumn(w.m, 0).normalize();
+    const pe = [];
+    goluri.forEach((g, i) => {
+      const gx = new T.Vector3().setFromMatrixColumn(g.m, 0).normalize();
+      if (Math.abs(gx.dot(ax)) < 0.95) return;
+      const c = new T.Vector3().setFromMatrixPosition(g.m).applyMatrix4(inv);
+      if (Math.abs(c.z) > gros / 2 + 0.2 || Math.abs(c.x) > L / 2 + 0.05) return;
+      const a = Math.max(-L / 2, c.x - g.d[0] / 2), b = Math.min(L / 2, c.x + g.d[0] / 2);
+      if (b - a < 0.05) return;
+      pe.push({ a, b, jos: Math.max(-H / 2, c.y - g.d[1] / 2), sus: Math.min(H / 2, c.y + g.d[1] / 2), g, cx: c.x, cy: c.y });
+      folosite.add(i);
+    });
+    pe.sort((p, q) => p.a - q.a);
+    const yc = w.m.elements[13];
+    const susTaiat = Math.min(H / 2, taieY - yc);
+    const bucata = (x0, x1, y0, y1) => {
+      y1 = Math.min(y1, susTaiat);
+      if (x1 - x0 < 0.005 || y1 - y0 < 0.005) return;
+      const taiat = y1 < H / 2 - 0.01;
+      const cap = M(taiat ? C.capac : C.capacIntreg), side = M(C.perete, { roughness: 0.9 });
+      const me = new T.Mesh(new T.BoxGeometry(x1 - x0, y1 - y0, gros), [side, side, cap, side, side, side]);
+      me.matrixAutoUpdate = false;
+      me.matrix.copy(w.m).multiply(new T.Matrix4().makeTranslation((x0 + x1) / 2, (y0 + y1) / 2, 0));
+      continut.add(umbre(me));
+    };
+    let x = -L / 2;
+    for (const o of pe) {
+      if (o.a > x) bucata(x, o.a, -H / 2, H / 2);
+      bucata(Math.max(o.a, x), o.b, -H / 2, o.jos);
+      bucata(Math.max(o.a, x), o.b, o.sus, H / 2);
+      x = Math.max(x, o.b);
+      // ușa / fereastra în golul ei, în cadrul peretelui
+      const loc = new T.Matrix4().copy(w.m).multiply(new T.Matrix4().makeTranslation((o.a + o.b) / 2, 0, 0));
+      if (o.g.fel === "fereastra") fereastra(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros);
+      if (o.g.fel === "usa") usa(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros, o.g.deschisa);
+    }
+    if (x < L / 2) bucata(x, L / 2, -H / 2, H / 2);
+  }
+
+  // --- mobila ---
+  const planeP = pereti.map(w => {
+    const n = new T.Vector3().setFromMatrixColumn(w.m, 2).normalize();
+    const p = new T.Vector3().setFromMatrixPosition(w.m);
+    const ax = new T.Vector3().setFromMatrixColumn(w.m, 0).normalize();
+    return { n, p, ax, L: w.d[0] };
+  });
+  const laPerete = v => {
+    let best = Infinity;
+    for (const w of planeP) {
+      const d = v.clone().sub(w.p);
+      if (Math.abs(d.dot(w.ax)) > w.L / 2 + 0.3) continue;
+      best = Math.min(best, Math.abs(d.dot(w.n)));
+    }
+    return best;
+  };
+  for (const o of plan.obiecte || []) {
+    const m = mat4(o.t), d = o.d;
+    // spatele obiectului = capătul (pe z) mai aproape de un perete
+    const fata = (() => {
+      const pz = new T.Vector3(0, 0, d[2] / 2).applyMatrix4(m), nz = new T.Vector3(0, 0, -d[2] / 2).applyMatrix4(m);
+      return laPerete(nz) <= laPerete(pz) ? 1 : -1;
+    })();
+    if (m.elements[13] - d[1] / 2 > taieY - 0.05) continue; // tot deasupra tăieturii
+    const g = mobila(T, M, o.c, d, fata);
+    g.matrixAutoUpdate = false; g.matrix.copy(m);
+    continut.add(umbre(g));
+  }
+
+  // --- așezarea pe ecran: pereții drepți, planul în centru ---
+  let ung = 0;
+  if (pereti.length) {
+    const lung = pereti.map(w => { const a = new T.Vector3().setFromMatrixColumn(w.m, 0); return { u: Math.atan2(a.z, a.x), L: w.d[0] }; });
+    // unghiul cu cei mai mulți metri de perete, modulo 90°
+    let bestS = -1;
+    for (let i = 0; i < 90; i++) {
+      const u = i * Math.PI / 180;
+      const s = lung.reduce((acc, x) => acc + x.L * Math.pow(Math.cos(2 * (x.u - u)) * 0.5 + 0.5, 8), 0);
+      if (s > bestS) { bestS = s; ung = u; }
+    }
+  }
+  continut.rotation.y = ung;
+  continut.updateMatrixWorld(true);
+  const box = new T.Box3().setFromObject(continut, true);
+  const c = box.getCenter(new T.Vector3());
+  continut.position.set(-c.x, -yPodea, -c.z);
+  grup.updateMatrixWorld(true);
+  return { grup, continut, yPodea };
+}
+
+function texturaParchet(T) {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 512;
+  const g = cv.getContext("2d");
+  g.fillStyle = "#c9a77c"; g.fillRect(0, 0, 512, 512);
+  const lat = 64, lung = 256;
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let r = 0; r < 512 / lat; r++) {
+    const dec = (r % 2) * lung / 2;
+    for (let x = -dec; x < 512; x += lung) {
+      const v = 0.9 + rnd() * 0.2;
+      g.fillStyle = `rgb(${Math.round(201 * v)},${Math.round(167 * v)},${Math.round(124 * v)})`;
+      g.fillRect(x + 1, r * lat + 1, lung - 2, lat - 2);
+      g.strokeStyle = "rgba(90,60,30,.10)";
+      for (let k = 0; k < 4; k++) { g.beginPath(); const yy = r * lat + 8 + rnd() * (lat - 16); g.moveTo(x, yy); g.bezierCurveTo(x + 80, yy + 4, x + 160, yy - 4, x + lung, yy); g.stroke(); }
+    }
+  }
+  const t = new T.CanvasTexture(cv);
+  t.wrapS = t.wrapT = T.RepeatWrapping;
+  t.repeat.set(0.5, 0.5); // 2 m de parchet pe o textură
+  t.colorSpace = T.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+function piesa(T, grup, geo, mat, x, y, z) {
+  const me = new T.Mesh(geo, mat);
+  me.position.set(x, y, z);
+  grup.add(me);
+  return me;
+}
+
+function fereastra(T, rad, M, loc, w, y0, y1, gros) {
+  if (y1 - y0 < 0.02) return;
+  const g = new T.Group(); g.matrixAutoUpdate = false; g.matrix.copy(loc);
+  const h = y1 - y0, yc = (y0 + y1) / 2, f = 0.05, adanc = gros * 0.6;
+  piesa(T, g, new T.BoxGeometry(w - 2 * f, h - 2 * f, 0.02), M(C.sticla, { transparent: true, opacity: 0.35, roughness: 0.05, metalness: 0.1 }), 0, yc, 0);
+  const toc = M(C.toc, { roughness: 0.5 });
+  piesa(T, g, new T.BoxGeometry(w, f, adanc), toc, 0, y0 + f / 2, 0);
+  if (y1 >= y0 + h - 0.001) piesa(T, g, new T.BoxGeometry(w, f, adanc), toc, 0, y1 - f / 2, 0);
+  piesa(T, g, new T.BoxGeometry(f, h, adanc), toc, -w / 2 + f / 2, yc, 0);
+  piesa(T, g, new T.BoxGeometry(f, h, adanc), toc, w / 2 - f / 2, yc, 0);
+  piesa(T, g, new T.BoxGeometry(0.03, h - 2 * f, adanc * 0.8), toc, 0, yc, 0);
+  // pervaz
+  piesa(T, g, new T.BoxGeometry(w + 0.08, 0.03, gros + 0.08), M(C.alb), 0, y0 - 0.015, 0);
+  rad.add(g);
+}
+
+function usa(T, rad, M, loc, w, y0, y1, gros, deschisa) {
+  if (y1 - y0 < 0.02) return;
+  const g = new T.Group(); g.matrixAutoUpdate = false; g.matrix.copy(loc);
+  const h = y1 - y0, f = 0.05, toc = M(C.toc, { roughness: 0.5 });
+  piesa(T, g, new T.BoxGeometry(f, h, gros + 0.02), toc, -w / 2 + f / 2, (y0 + y1) / 2, 0);
+  piesa(T, g, new T.BoxGeometry(f, h, gros + 0.02), toc, w / 2 - f / 2, (y0 + y1) / 2, 0);
+  // foaia ușii, cu balamaua în stânga; deschisă = rotită 75°
+  const lat = w - 2 * f;
+  const piv = new T.Group(); piv.position.set(-w / 2 + f, 0, gros / 2); g.add(piv);
+  piv.rotation.y = deschisa ? -Math.PI * 0.42 : 0;
+  piesa(T, piv, new T.BoxGeometry(lat, h - 0.02, 0.04), M(C.usa, { roughness: 0.55 }), lat / 2, (y0 + y1) / 2, deschisa ? 0.02 : -gros / 2);
+  piesa(T, piv, new T.SphereGeometry(0.03, 12, 8), M(C.maner, { metalness: 0.7, roughness: 0.3 }), lat - 0.08, y0 + 1.0, deschisa ? 0.06 : -gros / 2 + 0.04);
+  rad.add(g);
+}
+
+// Mobila: în coordonatele obiectului (centrul cutiei la 0, dimensiunile d = [lățime x, înălțime y, adâncime z]);
+// fata = +1 dacă partea din față e spre +z (spatele lipit de perete la -z), -1 invers.
+function mobila(T, M, cat, d, fata) {
+  const g = new T.Group();
+  const [w, h, l] = [Math.max(d[0], 0.05), Math.max(d[1], 0.05), Math.max(d[2], 0.03)];
+  const jos = -h / 2;
+  const R = (x, y, z, r = 0.03) => new T.RoundedBoxGeometry(Math.max(x, 0.01), Math.max(y, 0.01), Math.max(z, 0.01), 3, Math.min(r, x / 2.2, y / 2.2, z / 2.2));
+  const Z = z => z * fata; // spate = -l/2 * fata
+  const spate = -l / 2 * fata;
+  const picioare = (hp, gr, mat, inset = 0.05) => {
+    for (const sx of [-1, 1]) for (const sz of [-1, 1])
+      piesa(T, g, new T.CylinderGeometry(gr, gr, hp, 10), mat, sx * (w / 2 - inset), jos + hp / 2, sz * (l / 2 - inset));
+  };
+  switch (cat) {
+    case "bed": {
+      const hb = Math.min(h * 0.55, 0.32);
+      piesa(T, g, R(w, hb, l, 0.03), M(C.lemn), 0, jos + hb / 2, 0);
+      const hs = Math.max(h - hb, 0.12);
+      piesa(T, g, R(w * 0.97, hs, l * 0.97, 0.06), M(C.alb, { roughness: 0.95 }), 0, jos + hb + hs / 2, 0);
+      piesa(T, g, R(w * 0.99, 0.06, l * 0.62, 0.03), M(C.patura, { roughness: 1 }), 0, jos + hb + hs + 0.01, Z(l / 2 - l * 0.31));
+      const np = w > 1.2 ? 2 : 1;
+      for (let i = 0; i < np; i++)
+        piesa(T, g, R(w / np * 0.8, 0.12, 0.34, 0.06), M(C.perna, { roughness: 1 }), np === 1 ? 0 : (i ? 1 : -1) * w / 4, jos + hb + hs + 0.06, spate + Z(0.3));
+      piesa(T, g, R(w, 1.0, 0.07, 0.03), M(C.lemn), 0, jos + 0.5, spate + Z(0.035));
+      break;
+    }
+    case "sofa": {
+      const hs = Math.min(h * 0.5, 0.45);
+      piesa(T, g, R(w, hs, l, 0.06), M(C.canapea, { roughness: 1 }), 0, jos + hs / 2, 0);
+      piesa(T, g, R(w, h, Math.min(0.25, l * 0.3), 0.08), M(C.canapea, { roughness: 1 }), 0, jos + h / 2, spate + Z(Math.min(0.25, l * 0.3) / 2));
+      for (const s of [-1, 1]) piesa(T, g, R(0.18, h * 0.72, l, 0.07), M(C.canapea, { roughness: 1 }), s * (w / 2 - 0.09), jos + h * 0.36, 0);
+      const n = Math.max(1, Math.round((w - 0.36) / 0.65));
+      for (let i = 0; i < n; i++)
+        piesa(T, g, R((w - 0.36) / n - 0.02, 0.1, l * 0.66, 0.05), M("#9aa6b8", { roughness: 1 }), -w / 2 + 0.18 + ((w - 0.36) / n) * (i + 0.5), jos + hs + 0.05, Z(l * 0.12));
+      break;
+    }
+    case "chair": {
+      const hs = Math.min(0.46, h * 0.55);
+      const lemn = M(C.lemnDeschis, { roughness: 0.6 });
+      picioare(hs, 0.02, lemn, 0.06);
+      piesa(T, g, R(w * 0.92, 0.05, l * 0.92, 0.02), M("#6f7f99", { roughness: 0.9 }), 0, jos + hs, 0);
+      if (h > hs + 0.15) piesa(T, g, R(w * 0.9, h - hs - 0.02, 0.05, 0.02), lemn, 0, jos + hs + (h - hs) / 2, spate + Z(0.04));
+      break;
+    }
+    case "table": {
+      const lemn = M(C.lemnDeschis, { roughness: 0.55 });
+      piesa(T, g, R(w, 0.04, l, 0.015), lemn, 0, jos + h - 0.02, 0);
+      picioare(h - 0.04, 0.025, M("#5b5f66", { metalness: 0.4, roughness: 0.4 }), 0.07);
+      break;
+    }
+    case "storage": {
+      piesa(T, g, R(w, h, l, 0.015), M(C.dulap, { roughness: 0.6 }), 0, 0, 0);
+      const n = Math.max(1, Math.round(w / 0.5)), fz = l / 2 * fata + 0.003 * fata;
+      const linie = M("#a8a196");
+      for (let i = 1; i < n; i++) piesa(T, g, new T.BoxGeometry(0.006, h * 0.96, 0.006), linie, -w / 2 + (w / n) * i, 0, fz);
+      if (h > 1.2) piesa(T, g, new T.BoxGeometry(w * 0.98, 0.006, 0.006), linie, 0, jos + 0.12, fz);
+      for (let i = 0; i < n; i++) {
+        const xm = -w / 2 + (w / n) * (i + 0.5) + (i % 2 ? -1 : 1) * (w / n) * 0.36;
+        piesa(T, g, R(0.02, Math.min(0.18, h * 0.3), 0.02, 0.008), M(C.maner, { metalness: 0.8, roughness: 0.3 }), xm, Math.min(0, jos + h * 0.7) + (h < 1.2 ? h * 0.3 : 0), fz);
+      }
+      break;
+    }
+    case "toilet": {
+      const cer = M(C.ceramica, { roughness: 0.25 });
+      const r = Math.min(w, l) * 0.42;
+      const bowl = piesa(T, g, new T.CylinderGeometry(r, r * 0.75, Math.min(h, 0.42), 24), cer, 0, jos + Math.min(h, 0.42) / 2, Z(l * 0.1));
+      bowl.scale.z = 1.25;
+      piesa(T, g, new T.CylinderGeometry(r * 1.02, r * 1.02, 0.03, 24), M("#f2f2f2", { roughness: 0.3 }), 0, jos + Math.min(h, 0.42) + 0.015, Z(l * 0.1)).scale.z = 1.25;
+      if (h > 0.5) piesa(T, g, R(w * 0.85, h - 0.4, Math.min(0.2, l * 0.3), 0.03), cer, 0, jos + 0.4 + (h - 0.4) / 2, spate + Z(Math.min(0.2, l * 0.3) / 2));
+      break;
+    }
+    case "sink": {
+      const cer = M(C.ceramica, { roughness: 0.25 });
+      piesa(T, g, R(w, h, l, 0.04), cer, 0, 0, 0);
+      piesa(T, g, R(w * 0.75, 0.02, l * 0.6, 0.04), M("#e3e8ec", { roughness: 0.2 }), 0, h / 2 + 0.001, Z(l * 0.05));
+      piesa(T, g, new T.CylinderGeometry(0.015, 0.015, 0.18, 10), M(C.inox, { metalness: 0.9, roughness: 0.2 }), 0, h / 2 + 0.09, spate + Z(0.06));
+      if (jos > -0.3) piesa(T, g, R(w * 0.95, 0.6, l * 0.9, 0.02), M(C.dulap), 0, jos - 0.3, 0);
+      break;
+    }
+    case "bathtub": {
+      piesa(T, g, R(w, h, l, 0.06), M(C.ceramica, { roughness: 0.25 }), 0, 0, 0);
+      piesa(T, g, R(w * 0.86, 0.02, l * 0.82, 0.1), M("#dfe9ee", { roughness: 0.2 }), 0, h / 2 + 0.001, 0);
+      break;
+    }
+    case "television": {
+      const gr = Math.min(l, 0.05);
+      piesa(T, g, R(w, h, gr, 0.01), M(C.negru, { roughness: 0.3, metalness: 0.2 }), 0, 0, 0);
+      piesa(T, g, new T.BoxGeometry(w * 0.96, h * 0.92, 0.004), M(C.ecran, { roughness: 0.15, metalness: 0.1, emissive: "#0d1626" }), 0, 0, (gr / 2 + 0.002) * fata);
+      break;
+    }
+    case "refrigerator": {
+      piesa(T, g, R(w, h, l, 0.03), M(C.inox, { metalness: 0.5, roughness: 0.35 }), 0, 0, 0);
+      piesa(T, g, new T.BoxGeometry(w * 0.98, 0.008, 0.006), M("#7c8189"), 0, jos + h * 0.62, l / 2 * fata);
+      piesa(T, g, R(0.03, 0.4, 0.04, 0.012), M("#7c8189", { metalness: 0.8 }), w * 0.38, jos + h * 0.8, (l / 2 + 0.02) * fata);
+      break;
+    }
+    case "stove": case "oven": {
+      piesa(T, g, R(w, h, l, 0.02), M(C.inox, { metalness: 0.5, roughness: 0.35 }), 0, 0, 0);
+      piesa(T, g, new T.BoxGeometry(w * 0.96, 0.01, l * 0.9), M(C.negru, { roughness: 0.2 }), 0, h / 2 + 0.005, 0);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])
+        piesa(T, g, new T.CylinderGeometry(Math.min(w, l) * 0.12, Math.min(w, l) * 0.12, 0.005, 20), M("#55595f"), sx * w * 0.22, h / 2 + 0.011, sz * l * 0.2);
+      break;
+    }
+    case "washerDryer": case "dishwasher": {
+      piesa(T, g, R(w, h, l, 0.03), M(C.alb, { roughness: 0.4 }), 0, 0, 0);
+      if (cat === "washerDryer") {
+        const u = piesa(T, g, new T.CylinderGeometry(Math.min(w, h) * 0.3, Math.min(w, h) * 0.3, 0.02, 32), M("#9fb3c4", { roughness: 0.1, metalness: 0.3 }), 0, -h * 0.05, (l / 2 + 0.005) * fata);
+        u.rotation.x = Math.PI / 2;
+      }
+      break;
+    }
+    case "stairs": {
+      const n = Math.max(3, Math.round(h / 0.18));
+      for (let i = 0; i < n; i++)
+        piesa(T, g, new T.BoxGeometry(w, (h / n) * (i + 1), l / n), M(i % 2 ? "#cfc6b8" : "#d8d0c3"), 0, jos + (h / n) * (i + 1) / 2, Z(-l / 2 + (l / n) * (i + 0.5)));
+      break;
+    }
+    case "fireplace": {
+      piesa(T, g, R(w, h, l, 0.02), M("#a7a29a"), 0, 0, 0);
+      piesa(T, g, new T.BoxGeometry(w * 0.6, h * 0.5, 0.01), M("#2a1c14", { emissive: "#3a1405" }), 0, jos + h * 0.3, (l / 2 + 0.005) * fata);
+      break;
+    }
+    default:
+      piesa(T, g, R(w, h, l, 0.03), M(C.gri), 0, 0, 0);
+  }
+  return g;
+}

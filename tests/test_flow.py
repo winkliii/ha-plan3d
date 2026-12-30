@@ -35,6 +35,7 @@ async def test_card_and_library_are_served(hass, hass_client, setup_plan3d):
         ("plan3d-card.js", "plan3d-card"),
         ("plan3d-three.js", "WebGLRenderer"),
         ("deschide.html", "plan3d://scan"),
+        ("plan3d-desen.js", "deseneazaPlan"),
     ):
         resp = await client.get(f"{STATIC_URL}/{name}")
         assert resp.status == 200
