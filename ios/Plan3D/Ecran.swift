@@ -23,6 +23,7 @@ struct Ecran: View {
             .navigationTitle(s.cerere?.nume ?? "Plan 3D")
         }
         .fullScreenCover(isPresented: $scanez) { ecranScanare }
+        .fullScreenCover(isPresented: Binding(get: { s.laDetalii != nil }, set: { _ in })) { ecranDetalii }
         .alert("Cum se numește camera?", isPresented: Binding(get: { s.deNumit != nil }, set: { _ in })) {
             TextField("Living, Bucătărie, Dormitor…", text: $numeCamera)
             Button("Păstrează") { s.numeste(numeCamera); numeCamera = "" }
@@ -95,6 +96,38 @@ struct Ecran: View {
             }
             .padding()
             .padding(.bottom, 20)
+        }
+    }
+}
+
+private extension Ecran {
+    var ecranDetalii: some View {
+        ZStack(alignment: .bottom) {
+            EcranDetalii(sesiune: s.sesiune).ignoresSafeArea()
+            VStack(spacing: 12) {
+                Text("Încă 10–20 de secunde: îndreaptă încet telefonul spre tavan (geamuri de acoperiș) și spre pereții cu dulapuri.")
+                    .font(.callout).multilineTextAlignment(.center)
+                HStack(spacing: 18) {
+                    Label("\(s.gasiteAcum.geamuri.count) geamuri de acoperiș", systemImage: "skew")
+                    Label("\(s.gasiteAcum.dulapuri.count) uși de dulap", systemImage: "cabinet")
+                }
+                .font(.footnote.bold())
+                HStack {
+                    Button("Sari peste") { s.detaliiGata(false) }.buttonStyle(.bordered)
+                    Spacer()
+                    Button("Gata") { s.detaliiGata(true) }.buttonStyle(.borderedProminent)
+                }
+            }
+            .padding()
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+            .padding()
+            .padding(.bottom, 12)
+        }
+        .task {
+            while s.laDetalii != nil {
+                try? await Task.sleep(for: .seconds(1))
+                s.actualizeazaDetaliile()
+            }
         }
     }
 }

@@ -12,6 +12,8 @@ const C = {
 };
 
 export function deseneazaPlan(T, plan, opt = {}) {
+  plan = aplicaCorectiile(plan);
+  if (opt.regleaza !== false) plan = regleazaPlanul(plan);
   const mats = {};
   const M = (cul, extra = {}) => {
     const k = cul + JSON.stringify(extra);
@@ -47,6 +49,7 @@ export function deseneazaPlan(T, plan, opt = {}) {
   ].map(g => ({ ...g, m: mat4(g.t) }));
   const folosite = new Set();
   const pereti = (plan.pereti || []).map(w => ({ ...w, m: mat4(w.t) }));
+  const eticheta = (me, el) => { if (el) me.traverse(x => { x.userData.el = el; }); return me; };
   for (const w of pereti) {
     const L = w.d[0], H = w.d[1], gros = Math.max(w.d[2] || 0, 0.12);
     const inv = w.m.clone().invert();
@@ -65,6 +68,18 @@ export function deseneazaPlan(T, plan, opt = {}) {
     pe.sort((p, q) => p.a - q.a);
     const yc = w.m.elements[13];
     const susTaiat = Math.min(H / 2, taieY - yc);
+    // grindă: golul pornește de la podea și ia aproape tot peretele (RoomPlan pune un „perete” sub grindă) → rămâne doar partea de sus
+    const grinda = w.fel === "grinda" || pe.some(o => o.g.fel === "gol" && o.jos < -H / 2 + 0.12 && o.b - o.a >= 0.55 * L);
+    if (grinda) {
+      const sus = w.fel === "grinda" ? Math.min(H / 2 - 0.25, H / 2) : Math.min(...pe.filter(o => o.g.fel === "gol").map(o => o.sus));
+      if (sus < susTaiat) {
+        const me = new T.Mesh(new T.BoxGeometry(L, H / 2 - sus, Math.max(gros, 0.18)), M("#e6dccd", { roughness: 0.85 }));
+        me.matrixAutoUpdate = false;
+        me.matrix.copy(w.m).multiply(new T.Matrix4().makeTranslation(0, (sus + H / 2) / 2, 0));
+        continut.add(eticheta(umbre(me), w.el));
+      }
+      continue;
+    }
     const bucata = (x0, x1, y0, y1) => {
       y1 = Math.min(y1, susTaiat);
       if (x1 - x0 < 0.005 || y1 - y0 < 0.005) return;
@@ -73,7 +88,7 @@ export function deseneazaPlan(T, plan, opt = {}) {
       const me = new T.Mesh(new T.BoxGeometry(x1 - x0, y1 - y0, gros), [side, side, cap, side, side, side]);
       me.matrixAutoUpdate = false;
       me.matrix.copy(w.m).multiply(new T.Matrix4().makeTranslation((x0 + x1) / 2, (y0 + y1) / 2, 0));
-      continut.add(umbre(me));
+      continut.add(eticheta(umbre(me), w.el));
     };
     let x = -L / 2;
     for (const o of pe) {
@@ -83,8 +98,10 @@ export function deseneazaPlan(T, plan, opt = {}) {
       x = Math.max(x, o.b);
       // ușa / fereastra în golul ei, în cadrul peretelui
       const loc = new T.Matrix4().copy(w.m).multiply(new T.Matrix4().makeTranslation((o.a + o.b) / 2, 0, 0));
+      const n0 = continut.children.length;
       if (o.g.fel === "fereastra") fereastra(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros);
       if (o.g.fel === "usa") usa(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros, o.g.deschisa);
+      continut.children.slice(n0).forEach(ch => eticheta(ch, o.g.el));
     }
     if (x < L / 2) bucata(x, L / 2, -H / 2, H / 2);
   }
@@ -115,7 +132,30 @@ export function deseneazaPlan(T, plan, opt = {}) {
     if (m.elements[13] - d[1] / 2 > taieY - 0.05) continue; // tot deasupra tăieturii
     const g = mobila(T, M, o.c, d, fata);
     g.matrixAutoUpdate = false; g.matrix.copy(m);
-    continut.add(umbre(g));
+    continut.add(eticheta(umbre(g), o.el));
+  }
+
+  // --- găsite de LiDAR în aplicație: geamuri de acoperiș (pe suprafața înclinată) și uși de dulap încastrat ---
+  for (const o of plan.geamuri_acoperis || []) {
+    if (!Array.isArray(o.t) || o.t.length !== 16) continue;
+    const g = new T.Group(); g.matrixAutoUpdate = false; g.matrix.copy(mat4(o.t));
+    const [w, h] = o.d, f = 0.06;
+    piesa(T, g, new T.BoxGeometry(w - 2 * f, h - 2 * f, 0.02), M(C.sticla, { transparent: true, opacity: 0.55, roughness: 0.05, metalness: 0.1, side: T.DoubleSide }), 0, 0, 0);
+    const rama = M("#4a4f57", { roughness: 0.5 });
+    piesa(T, g, new T.BoxGeometry(w, f, 0.07), rama, 0, h / 2 - f / 2, 0);
+    piesa(T, g, new T.BoxGeometry(w, f, 0.07), rama, 0, -h / 2 + f / 2, 0);
+    piesa(T, g, new T.BoxGeometry(f, h, 0.07), rama, -w / 2 + f / 2, 0, 0);
+    piesa(T, g, new T.BoxGeometry(f, h, 0.07), rama, w / 2 - f / 2, 0, 0);
+    continut.add(eticheta(g, o.el));
+  }
+  for (const o of plan.dulapuri || []) {
+    if (!Array.isArray(o.t) || o.t.length !== 16) continue;
+    const m = mat4(o.t), y0 = m.elements[13] - o.d[1] / 2;
+    const h = Math.max(0.2, Math.min(o.d[1], taieY - y0));
+    const loc = m.clone().multiply(new T.Matrix4().makeTranslation(0, (h - o.d[1]) / 2, 0.02));
+    const g = mobila(T, M, "storage", [o.d[0], h, 0.04], 1);
+    g.matrixAutoUpdate = false; g.matrix.copy(loc);
+    continut.add(eticheta(umbre(g), o.el));
   }
 
   // --- așezarea pe ecran: pereții drepți, planul în centru ---
@@ -324,8 +364,164 @@ function mobila(T, M, cat, d, fata) {
       piesa(T, g, new T.BoxGeometry(w * 0.6, h * 0.5, 0.01), M("#2a1c14", { emissive: "#3a1405" }), 0, jos + h * 0.3, (l / 2 + 0.005) * fata);
       break;
     }
+    case "radiator": {
+      const n = Math.max(3, Math.round(w / 0.06)), lat = Math.min(l, 0.1);
+      for (let i = 0; i < n; i++)
+        piesa(T, g, R(w / n * 0.8, h, lat, 0.01), M(C.alb, { roughness: 0.35 }), -w / 2 + (w / n) * (i + 0.5), 0, spate + Z(lat / 2 + 0.03));
+      break;
+    }
+    case "basket": {
+      const r = Math.min(w, l) / 2;
+      piesa(T, g, new T.CylinderGeometry(r, r * 0.9, h, 24, 1, true), M("#c8b48a", { roughness: 1, side: T.DoubleSide }), 0, 0, 0);
+      piesa(T, g, new T.CylinderGeometry(r * 0.9, r * 0.9, 0.01, 24), M("#b49f74"), 0, jos + 0.005, 0);
+      break;
+    }
+    case "plant": {
+      piesa(T, g, new T.CylinderGeometry(Math.min(w, l) * 0.3, Math.min(w, l) * 0.22, h * 0.3, 16), M("#9a6a45"), 0, jos + h * 0.15, 0);
+      piesa(T, g, new T.SphereGeometry(Math.min(w, l) * 0.45, 14, 10), M("#5f8f4e", { roughness: 1 }), 0, jos + h * 0.65, 0);
+      break;
+    }
     default:
       piesa(T, g, R(w, h, l, 0.03), M(C.gri), 0, 0, 0);
   }
   return g;
+}
+
+// --- reglarea planului: pereții la unghi drept unii față de alții și închiși în colțuri ---
+// RoomPlan dă fiecare perete ca un dreptunghi separat; la colțuri rămân goluri / suprapuneri de câțiva cm și unghiuri de 88–92°.
+// Aici: (1) pereții aproape paraleli cu direcția principală a casei se rotesc exact pe ea (sub 7°);
+// (2) capetele apropiate (< 40 cm) a doi pereți care se întâlnesc se mută în punctul unde se intersectează liniile lor;
+// (3) ușile, ferestrele și golurile urmează peretele lor; (4) colțurile podelei se lipesc de colțurile pereților.
+export function regleazaPlanul(plan) {
+  const P = JSON.parse(JSON.stringify(plan || {}));
+  const pereti = (P.pereti || []).filter(w => Array.isArray(w.t) && w.t.length === 16 && w.d);
+  if (pereti.length < 2) return P;
+  const ang = w => Math.atan2(w.t[2], w.t[0]); // coloana x a peretelui (x, z)
+  const L = pereti.map(w => ({ w, c: [w.t[12], w.t[14]], u: ang(w), len: w.d[0] }));
+  // direcția principală (mod 90°), cântărită cu lungimea
+  let dom = 0, best = -1;
+  for (let i = 0; i < 180; i++) {
+    const u = i * Math.PI / 360;
+    const sc = L.reduce((a, x) => a + x.len * Math.pow(Math.cos(4 * (x.u - u)) * 0.5 + 0.5, 12), 0);
+    if (sc > best) { best = sc; dom = u; }
+  }
+  const lim = 7 * Math.PI / 180;
+  const vechi = L.map(x => ({ c: [...x.c], u: x.u, len: x.len }));
+  for (const x of L) {
+    const k = Math.round((x.u - dom) / (Math.PI / 2));
+    const tinta = dom + k * Math.PI / 2;
+    if (Math.abs(x.u - tinta) < lim) x.u = tinta;
+  }
+  const capete = x => {
+    const a = [Math.cos(x.u), Math.sin(x.u)], h = x.len / 2;
+    return [[x.c[0] - a[0] * h, x.c[1] - a[1] * h], [x.c[0] + a[0] * h, x.c[1] + a[1] * h]];
+  };
+  const E = L.map(capete);
+  const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  const inter = (i, j) => {
+    const a = [Math.cos(L[i].u), Math.sin(L[i].u)], b = [Math.cos(L[j].u), Math.sin(L[j].u)];
+    const den = a[0] * b[1] - a[1] * b[0];
+    if (Math.abs(den) < 0.5) return null; // aproape paraleli: nu fac colț
+    const d = [L[j].c[0] - L[i].c[0], L[j].c[1] - L[i].c[1]];
+    const t = (d[0] * b[1] - d[1] * b[0]) / den;
+    return [L[i].c[0] + a[0] * t, L[i].c[1] + a[1] * t];
+  };
+  // perechile de capete, cele mai apropiate întâi
+  const per = [];
+  for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++)
+    for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) {
+      const d = dist(E[i][a], E[j][b]);
+      if (d < 0.4) per.push({ i, j, a, b, d });
+    }
+  per.sort((x, y) => x.d - y.d);
+  const luat = new Set();
+  for (const q of per) {
+    const ka = q.i + ":" + q.a, kb = q.j + ":" + q.b;
+    if (luat.has(ka) || luat.has(kb)) continue;
+    const p = inter(q.i, q.j);
+    if (!p || dist(p, E[q.i][q.a]) > 0.45 || dist(p, E[q.j][q.b]) > 0.45) continue;
+    E[q.i][q.a] = p; E[q.j][q.b] = p; luat.add(ka); luat.add(kb);
+  }
+  // capetele fără pereche rămân la locul lor, dar pe direcția nouă
+  L.forEach((x, i) => {
+    let [p0, p1] = E[i];
+    const a = [Math.cos(x.u), Math.sin(x.u)];
+    // proiectez ambele capete pe direcția peretelui (cel lipit e deja pe ea)
+    const pr = p => (p[0] - x.c[0]) * a[0] + (p[1] - x.c[1]) * a[1];
+    const t0 = pr(p0), t1 = pr(p1);
+    const nc = [x.c[0] + a[0] * (t0 + t1) / 2, x.c[1] + a[1] * (t0 + t1) / 2];
+    x.c = nc; x.len = Math.max(0.05, Math.abs(t1 - t0));
+  });
+  const pune = (o, c, u, y) => {
+    const co = Math.cos(u), si = Math.sin(u);
+    o.t = [co, 0, si, 0, 0, 1, 0, 0, -si, 0, co, 0, c[0], y, c[1], 1];
+  };
+  // ușile, ferestrele, golurile: le mut cu peretele de care țin (paralele, la < 30 cm)
+  const deMutat = [...(P.usi || []), ...(P.ferestre || []), ...(P.deschideri || [])].filter(o => Array.isArray(o.t) && o.t.length === 16);
+  for (const o of deMutat) {
+    const oc = [o.t[12], o.t[14]], ou = Math.atan2(o.t[2], o.t[0]);
+    let bi = -1, bd = 0.3;
+    vechi.forEach((v, i) => {
+      if (Math.abs(Math.sin(ou - v.u)) > 0.2) return;
+      const a = [Math.cos(v.u), Math.sin(v.u)], d = [oc[0] - v.c[0], oc[1] - v.c[1]];
+      const lung = d[0] * a[0] + d[1] * a[1], lat = Math.abs(-d[0] * a[1] + d[1] * a[0]);
+      if (Math.abs(lung) > v.len / 2 + 0.3 || lat > bd) return;
+      bd = lat; bi = i;
+    });
+    if (bi < 0) continue;
+    const v = vechi[bi], x = L[bi], a0 = [Math.cos(v.u), Math.sin(v.u)];
+    const s = (oc[0] - v.c[0]) * a0[0] + (oc[1] - v.c[1]) * a0[1];
+    // aceeași distanță față de capătul de început al peretelui vechi
+    const sNou = s - (-(v.len / 2)) - x.len / 2 + (x.len - v.len) / 2 * 0; // păstrez poziția relativă față de centru
+    const a = [Math.cos(x.u), Math.sin(x.u)];
+    const c = [x.c[0] + a[0] * (s + (v.c[0] - x.c[0]) * a[0] + (v.c[1] - x.c[1]) * a[1]),
+               x.c[1] + a[1] * (s + (v.c[0] - x.c[0]) * a[0] + (v.c[1] - x.c[1]) * a[1])];
+    void sNou;
+    // orientarea ușii păstrează semnul (în ce parte se deschide)
+    const u = Math.cos(ou - x.u) >= 0 ? x.u : x.u + Math.PI;
+    pune(o, c, u, o.t[13]);
+  }
+  L.forEach(x => {
+    const u = Math.cos(ang(x.w) - x.u) >= 0 ? x.u : x.u + Math.PI;
+    pune(x.w, x.c, u, x.w.t[13]); x.w.d = [x.len, x.w.d[1], x.w.d[2]];
+  });
+  // colțurile podelei: lipite de cel mai apropiat colț de pereți (< 35 cm)
+  const colturi = E.flat();
+  for (const f of P.podele || []) {
+    f.pc = (f.pc || []).map(v => {
+      let b = null, bd = 0.35;
+      for (const c of colturi) { const d = Math.hypot(v[0] - c[0], v[2] - c[1]); if (d < bd) { bd = d; b = c; } }
+      return b ? [b[0], v[1], b[1]] : v;
+    });
+  }
+  return P;
+}
+
+// --- corecturile puse din card: plan.corectii = { "pereti:15": "grinda", "deschideri:1": "usa", "obiecte:3": "sters", … } ---
+// Cheile sunt indicii din planul trimis de telefon (o scanare nouă le golește). Fiecare element primește el = cheia lui.
+const LISTE_EL = ["pereti", "usi", "ferestre", "deschideri", "obiecte", "geamuri_acoperis", "dulapuri"];
+export function aplicaCorectiile(plan) {
+  const P = Object.assign({}, plan || {});
+  const cor = (plan && plan.corectii) || {};
+  const toate = {};
+  for (const k of LISTE_EL) toate[k] = (P[k] || []).map((x, i) => Object.assign({}, x, { el: k + ":" + i }));
+  const unde = { usa: "usi", fereastra: "ferestre", gol: "deschideri" };
+  const jos = Math.min(...(P.pereti || []).filter(w => w.t && w.d).map(w => w.t[13] - w.d[1] / 2), 0);
+  for (const k of LISTE_EL) P[k] = [];
+  for (const k of LISTE_EL) for (const x of toate[k]) {
+    const c = cor[x.el];
+    if (c === "sters") continue;
+    if (k === "pereti") { if (c === "grinda") x.fel = "grinda"; P.pereti.push(x); continue; }
+    if (k === "obiecte" && typeof c === "string" && c.startsWith("c:")) { x.c = c.slice(2); P.obiecte.push(x); continue; }
+    if (unde[c] && k !== "obiecte") {
+      if (c === "usa" && k !== "usi" && x.t && x.d) {
+        // geam / gol făcut ușă: pornește de la podea
+        const sus = x.t[13] + x.d[1] / 2, h = Math.max(1.95, sus - jos);
+        x.t = x.t.slice(); x.t[13] = jos + h / 2; x.d = [x.d[0], h, x.d[2]];
+      }
+      P[unde[c]].push(x); continue;
+    }
+    P[k].push(x);
+  }
+  return P;
 }

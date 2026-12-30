@@ -3,7 +3,7 @@
 // de o singură folosință (plan3d/cod) și deschide aplicația pe telefon. Merge și cu un fișier GLB / OBJ (config modele: [{nume, url}]).
 // Config: type: custom:plan3d-card, id: casa, titlu, inaltime: 560, taietura: 80, doar_iconite, fara_comutare, puncte: [{e, m, p:[x,y,z], n}].
 // Punctele se pun din card: „✎ Pune entități” → clic pe plan → alegi entitatea → „Salvează” (scrie în configul tabloului).
-const P3_VER = "0.1.3";
+const P3_VER = "0.2.0";
 const P3_COMUTA = ["light", "switch", "input_boolean", "fan"];
 const P3_DOMENII = ["light", "switch", "input_boolean", "fan", "sensor", "binary_sensor", "climate", "cover", "lock", "media_player", "camera", "valve"];
 const P3_ICON = { light: "mdi:lightbulb", switch: "mdi:toggle-switch-variant", input_boolean: "mdi:toggle-switch-variant", fan: "mdi:fan",
@@ -15,6 +15,8 @@ const P3_ICON_CLASA = { temperature: "mdi:thermometer", humidity: "mdi:water-per
   carbon_dioxide: "mdi:molecule-co2" };
 const P3_CSS = `:host{display:block}
 [hidden]{display:none!important}
+.nota-co{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:rgba(30,30,40,.85);color:#fff;padding:7px 14px;border-radius:999px;font-size:13px;z-index:5;pointer-events:none;max-width:90%;text-align:center}
+.ed .ls div.on{background:var(--secondary-background-color);font-weight:600}
 ha-card{overflow:hidden;position:relative}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--divider-color)}
 .bar .tit{font-weight:500;font-size:16px;margin-right:auto;display:flex;align-items:center;gap:6px}
@@ -106,10 +108,11 @@ class Plan3dCard extends HTMLElement {
       <div class="bar"><div class="tit"><ha-icon icon="mdi:floor-plan"></ha-icon>${this._esc(this._c.titlu || "Plan 3D")}</div>
         <span class="et"></span>
         <button data-v="sus" title="Privire de sus">⬒ Sus</button><button data-v="3d" title="Privire din colț">◈ 3D</button>
-        <button class="b-sc" hidden>📱 Scanează</button><button class="b-ed">✎ Pune entități</button></div>
+        <button class="b-sc" hidden>📱 Scanează</button><button class="b-co" hidden>🛠 Corectează planul</button><button class="b-ed">✎ Pune entități</button></div>
       <div class="sc" style="height:${h}px"><div class="lay"></div><div class="msg">Se încarcă planul…</div></div>
       <div class="ft"><span>Tăietură pereți</span><input type="range" class="taie" min="0" max="100" value="${this._c.taietura ?? 55}"><span class="tv"></span>
         <span class="nota edn" hidden>Clic pe plan unde e aparatul, apoi alege entitatea. Clic pe o etichetă = o scoți.</span>
+        <button class="b-au" hidden title="Termostatele și luminile din zonele Home Assistant cu același nume ca o cameră scanată">⚡ Pune automat din zone</button>
         <button class="b-sv" hidden>💾 Salvează</button><button class="b-rn" hidden>Renunță</button></div>
     </ha-card>`;
     this._sc = r.querySelector(".sc");
@@ -118,6 +121,8 @@ class Plan3dCard extends HTMLElement {
     r.querySelectorAll("[data-v]").forEach(b => b.onclick = () => this._vedere(b.dataset.v));
     r.querySelector(".b-ed").onclick = () => this._comutaEditarea();
     r.querySelector(".b-sc").onclick = () => this._fereastraScanare();
+    r.querySelector(".b-co").onclick = () => this._comutaCorectarea();
+    r.querySelector(".b-au").onclick = () => this._puneAutomat();
     r.querySelector(".b-sv").onclick = () => this._salveaza();
     r.querySelector(".b-rn").onclick = () => { this._puncte = JSON.parse(JSON.stringify(this._c.puncte || [])); this._comutaEditarea(false); };
     const taie = r.querySelector(".taie");
@@ -241,7 +246,9 @@ class Plan3dCard extends HTMLElement {
       this._potrivesteUmbra();
       this._msg.hidden = true;
       this._aplicaTaietura();
-      this._vedere("3d");
+      if (this._ultimulM !== m.k) this._vedere("3d");
+      this._ultimulM = m.k;
+      this._arataCorectarea();
       this._facPunctele();
     } catch (e) {
       if (nr !== this._nrIncarcare) return;
@@ -469,10 +476,12 @@ class Plan3dCard extends HTMLElement {
   // --- editarea ---
   _comutaEditarea(pe) {
     this._edit = pe ?? !this._edit;
+    if (this._edit && this._corect) this._comutaCorectarea(false);
     const r = this._root;
     r.querySelector(".b-ed").classList.toggle("ed-on", this._edit);
     r.querySelector(".b-ed").textContent = this._edit ? "✎ Pun entități…" : "✎ Pune entități";
     ["b-sv", "b-rn", "edn"].forEach(k => r.querySelector("." + k).hidden = !this._edit);
+    r.querySelector(".b-au").hidden = !(this._edit && this._planRp && (this._camere || []).length);
     this._inchideFereastra();
     this._facPunctele();
   }
@@ -482,19 +491,165 @@ class Plan3dCard extends HTMLElement {
     let jos = null;
     el.addEventListener("pointerdown", e => { jos = { x: e.clientX, y: e.clientY }; });
     el.addEventListener("pointerup", e => {
-      if (!jos || !this._edit || !this._obiect) return;
+      if (!jos || !(this._edit || this._corect) || !this._obiect) return;
       const mutat = Math.hypot(e.clientX - jos.x, e.clientY - jos.y) > 6; jos = null;
       if (mutat) return;
       const T = this._T, rc = el.getBoundingClientRect();
       const m = new T.Vector2(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
       const ray = new T.Raycaster(); ray.setFromCamera(m, this._cam);
       const hit = ray.intersectObject(this._obiect, true).find(x => this._planRp || this._taie >= 100 || x.point.y <= this._plan.constant + 0.001);
+      if (this._corect) { if (hit) this._fereastraCorectura(hit.object); else this._inchideFereastra(); return; }
       if (!hit) return;
       const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new T.Vector3(0, 1, 0);
       const pt = hit.point.clone().addScaledVector(n, 0.08);
       if (this._loc) this._loc.worldToLocal(pt);
       this._fereastraNoua([+pt.x.toFixed(3), +pt.y.toFixed(3), +pt.z.toFixed(3)]);
     });
+  }
+
+  // --- punerea automată: camera scanată „Dormitor” ↔ zona Home Assistant „Dormitor” → termostatele pe perete, luminile pe tavan ---
+  _puneAutomat() {
+    const h = this._h, pl = this._planRp;
+    if (!h || !pl) return;
+    const norm = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const lipit = t => norm(t).replace(/ /g, "");
+    const zone = Object.values(h.areas || {}).map(a => ({ id: a.area_id, n: lipit(a.name) }));
+    const areDispozitiv = id => !!((h.entities || {})[id] || {}).device_id;
+    const zonaEnt = id => {
+      const e = (h.entities || {})[id];
+      if (!e || e.hidden || e.entity_category) return null;
+      return e.area_id || (e.device_id && h.devices && h.devices[e.device_id] && h.devices[e.device_id].area_id) || null;
+    };
+    const puse = new Set((this._puncte || []).map(p => p.e));
+    const pereti = (pl.pereti || []).filter(w => w.t && w.d && w.d[1] > 1.6);
+    const hTavan = this._hRp || 2.4;
+    let n = 0; const camereFara = [];
+    for (const cam of this._camere || []) {
+      const cn = lipit(cam.nume);
+      if (!cn) continue;
+      const z = zone.find(a => a.n === cn);
+      // în zona camerei, sau fără zonă dar cu numele camerei în nume (climate.dormitor, light.pereteerika_l1)
+      const alCamerei = id => {
+        if (puse.has(id) || !(id.startsWith("climate.") || id.startsWith("light."))) return false;
+        if (!(h.entities || {})[id] || h.entities[id].hidden || h.entities[id].entity_category) return false;
+        const za = zonaEnt(id);
+        if (za) return !!z && za === z.id;
+        const st = h.states[id];
+        return lipit(id.split(".")[1]).includes(cn) || lipit(st && st.attributes.friendly_name).includes(cn);
+      };
+      const ent = Object.keys(h.states).filter(alCamerei);
+      // doar aparatele (cu dispozitiv), nu termostatele / grupurile făcute din automatizări, dacă există aparate
+      const fizice = l => l.some(areDispozitiv) ? l.filter(areDispozitiv) : l;
+      const term = fizice(ent.filter(id => id.startsWith("climate.")));
+      const lum = fizice(ent.filter(id => id.startsWith("light.")));
+      if (!term.length && !lum.length) { camereFara.push(cam.nume); continue; }
+      const [cx, cy, cz] = cam.c;
+      // peretele cel mai apropiat de mijlocul camerei
+      let bp = null, bd = Infinity;
+      for (const w of pereti) {
+        const ax = [w.t[0], w.t[2]], c = [w.t[12], w.t[14]], d = [cx - c[0], cz - c[1]];
+        const s = d[0] * ax[0] + d[1] * ax[1];
+        if (Math.abs(s) > w.d[0] / 2 - 0.3) continue;
+        const pe = [c[0] + ax[0] * s, c[1] + ax[1] * s], dist = Math.hypot(cx - pe[0], cz - pe[1]);
+        if (dist < bd && dist > 0.3) { bd = dist; bp = { pe, ax, spre: [(cx - pe[0]) / dist, (cz - pe[1]) / dist] }; }
+      }
+      term.forEach((id, i) => {
+        const o = bp ? [bp.pe[0] + bp.spre[0] * 0.08 + bp.ax[0] * (i - (term.length - 1) / 2) * 0.45, bp.pe[1] + bp.spre[1] * 0.08 + bp.ax[1] * (i - (term.length - 1) / 2) * 0.45] : [cx, cz];
+        this._puncte.push({ e: id, m: this._m, p: [+o[0].toFixed(3), +(cy + 1.5).toFixed(3), +o[1].toFixed(3)] }); puse.add(id); n++;
+      });
+      lum.forEach((id, i) => {
+        const u = (i - (lum.length - 1) / 2) * 0.6;
+        this._puncte.push({ e: id, m: this._m, p: [+(cx + u).toFixed(3), +(cy + hTavan - 0.1).toFixed(3), +cz.toFixed(3)] }); puse.add(id); n++;
+      });
+    }
+    this._facPunctele();
+    this._spune(n ? `Am pus ${n} entități (termostate pe perete, lumini pe tavan). Mută / scoate ce nu e bine, apoi 💾 Salvează.`
+      : "N-am găsit nimic nou pentru " + (camereFara.join(", ") || "camere") + ". Pune termostatele / luminile în zona cu același nume ca încăperea scanată.");
+  }
+
+  // --- corectarea planului scanat: clic pe un element → ce e de fapt (grindă, ușă, geam, gol) sau „scoate” ---
+  _arataCorectarea() {
+    const b = this._root.querySelector(".b-co");
+    const poate = !!(this._planRp && this._h && this._h.user && this._h.user.is_admin);
+    b.hidden = !poate;
+    if (!poate && this._corect) this._comutaCorectarea(false);
+  }
+
+  _comutaCorectarea(pe) {
+    this._corect = pe ?? !this._corect;
+    if (this._corect && this._edit) this._comutaEditarea(false);
+    const b = this._root.querySelector(".b-co");
+    b.classList.toggle("ed-on", this._corect);
+    b.textContent = this._corect ? "🛠 Atinge ce e greșit… (gata)" : "🛠 Corectează planul";
+    this._inchideFereastra();
+    if (this._corect) this._spune("Atinge peretele, ușa, geamul sau mobila desenate greșit.");
+  }
+
+  _spune(t) {
+    let n = this._root.querySelector(".nota-co");
+    if (!n) { n = document.createElement("div"); n.className = "nota-co"; this._sc.appendChild(n); }
+    n.textContent = t; n.hidden = false;
+    clearTimeout(this._tNota); this._tNota = setTimeout(() => { n.hidden = true; }, 3500);
+  }
+
+  _fereastraCorectura(obj) {
+    let o = obj; while (o && !o.userData.el) o = o.parent;
+    const el = o && o.userData.el;
+    if (!el) { this._inchideFereastra(); return; }
+    const [lista] = el.split(":");
+    const cor = (this._planRp && this._planRp.corectii) || {};
+    const acum = cor[el];
+    const NUME = { pereti: "Perete", usi: "Ușă", ferestre: "Geam", deschideri: "Gol (trecere)", obiecte: "Mobilă",
+      geamuri_acoperis: "Geam de acoperiș", dulapuri: "Dulap în perete" };
+    const OPT = {
+      pereti: [["grinda", "E doar o grindă (sus)"], ["sters", "Nu e perete — scoate-l"]],
+      usi: [["fereastra", "E geam"], ["gol", "E gol, fără ușă"], ["sters", "Scoate-o"]],
+      ferestre: [["usa", "E ușă"], ["gol", "E gol, fără geam"], ["sters", "Scoate-l"]],
+      deschideri: [["usa", "E ușă"], ["fereastra", "E geam"], ["sters", "Scoate-l"]],
+      geamuri_acoperis: [["sters", "Nu e acolo — scoate-l"]],
+      dulapuri: [["sters", "Nu e acolo — scoate-l"]],
+      obiecte: [["sters", "Nu e acolo — scoate-o"], ...Object.entries({ storage: "dulap / raft", bed: "pat", table: "masă", chair: "scaun", sofa: "canapea",
+        television: "televizor", toilet: "WC", sink: "chiuvetă", bathtub: "cadă / duș", washerDryer: "mașină de spălat", refrigerator: "frigider",
+        stove: "aragaz", radiator: "calorifer", basket: "coș de rufe", plant: "plantă" }).map(([k, t]) => ["c:" + k, "E de fapt: " + t])],
+    }[lista] || [];
+    let fel = "";
+    if (lista === "obiecte") {
+      const i = +el.split(":")[1], c = ((this._planRp.obiecte || [])[i] || {}).c;
+      const RO = { storage: "dulap / raft", bed: "pat", table: "masă", chair: "scaun", sofa: "canapea", television: "televizor", toilet: "WC", sink: "chiuvetă",
+        bathtub: "cadă", refrigerator: "frigider", stove: "aragaz", oven: "cuptor", washerDryer: "mașină de spălat", dishwasher: "mașină de vase", stairs: "scări",
+        fireplace: "șemineu", radiator: "calorifer", basket: "coș de rufe", plant: "plantă" };
+      const cc = typeof cor[el] === "string" && cor[el].startsWith("c:") ? cor[el].slice(2) : c;
+      fel = RO[cc] || cc || "";
+    }
+    this._inchideFereastra();
+    const f = document.createElement("div");
+    f.className = "ed";
+    f.innerHTML = `<b>🛠 ${NUME[lista] || "Element"}${fel ? " (" + this._esc(fel) + ")" : ""}</b>
+      <div class="ls">${OPT.map(([k, t]) => `<div data-k="${k}" class="${acum === k ? "on" : ""}">${acum === k ? "✔" : "•"} ${this._esc(t)}</div>`).join("")}
+      ${acum ? `<div data-k="">↺ Cum a fost scanat</div>` : ""}</div>
+      <div class="bt"><button class="nu">Închide</button></div>`;
+    this._sc.appendChild(f);
+    f.querySelector(".nu").onclick = () => this._inchideFereastra();
+    f.querySelectorAll("[data-k]").forEach(d => d.onclick = async () => {
+      const nou = Object.assign({}, cor);
+      if (d.dataset.k) nou[el] = d.dataset.k; else delete nou[el];
+      this._inchideFereastra();
+      await this._salveazaCorecturile(nou);
+    });
+  }
+
+  async _salveazaCorecturile(nou) {
+    const m = this._modele.find(x => x.k === this._m);
+    if (!m || !m.rp) return;
+    const vechi = this._planRp.corectii;
+    this._planRp.corectii = nou; this._redesenRp();
+    try {
+      await this._h.callWS({ type: "plan3d/corectii", etaj: m.id, corectii: nou });
+      this._spune("✓ Salvat. Atinge altceva sau apasă din nou butonul ca să termini.");
+    } catch (e) {
+      this._planRp.corectii = vechi; this._redesenRp();
+      this._spune("✗ Nu s-a salvat: " + (e.message || e));
+    }
   }
 
   _inchideFereastra() { const f = this._root.querySelector(".ed"); if (f) f.remove(); }

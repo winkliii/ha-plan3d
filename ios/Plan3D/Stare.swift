@@ -7,6 +7,7 @@ struct CameraScanata: Identifiable {
     let id = UUID()
     var nume: String
     let camera: CapturedRoom
+    var gasite = Gasite()
 }
 
 @MainActor
@@ -17,6 +18,10 @@ final class Stare: ObservableObject {
     @Published var pas: Pas = .asteapta
     @Published var camere: [CameraScanata] = []
     @Published var deNumit: CapturedRoom?
+    /// The room just scanned, waiting for the LiDAR detail pass (roof windows, built-in wardrobes).
+    @Published var laDetalii: CapturedRoom?
+    @Published var gasiteAcum = Gasite()
+    private var gasitePentru: Gasite?
 
     /// One AR session for all rooms of a floor: the rooms stay in the same coordinates.
     private(set) var sesiune = ARSession()
@@ -55,17 +60,35 @@ final class Stare: ObservableObject {
 
     func cameraGata(_ camera: CapturedRoom) {
         pas = .gata
-        // The name prompt waits for the scan screen to close (two presentations at once get dropped).
+        // The next screen waits for the scan screen to close (two presentations at once get dropped).
         Task {
             try? await Task.sleep(for: .milliseconds(700))
-            deNumit = camera
+            if Detalii.merge {
+                gasiteAcum = Gasite()
+                laDetalii = camera
+            } else {
+                deNumit = camera
+            }
+        }
+    }
+
+    func actualizeazaDetaliile() { gasiteAcum = Detalii.analizeaza(sesiune) }
+
+    func detaliiGata(_ pastreaza: Bool) {
+        guard let cam = laDetalii else { return }
+        gasitePentru = pastreaza ? Detalii.analizeaza(sesiune) : Gasite()
+        laDetalii = nil
+        Task {
+            try? await Task.sleep(for: .milliseconds(700))
+            deNumit = cam
         }
     }
 
     func numeste(_ nume: String) {
         guard let cam = deNumit else { return }
         let n = nume.trimmingCharacters(in: .whitespaces)
-        camere.append(CameraScanata(nume: n.isEmpty ? "Camera \(camere.count + 1)" : n, camera: cam))
+        camere.append(CameraScanata(nume: n.isEmpty ? "Camera \(camere.count + 1)" : n, camera: cam, gasite: gasitePentru ?? Gasite()))
+        gasitePentru = nil
         deNumit = nil
     }
 

@@ -52,6 +52,15 @@ class Plan3dData:
         async_dispatcher_send(self.hass, SIGNAL_CHANGED, fid)
         return {"id": fid, **self.floors[fid]}
 
+    async def async_save_corrections(self, fid: str, corrections: dict[str, str]) -> None:
+        """Keep the card's corrections with the plan (a new scan replaces the plan and drops them)."""
+        plan = await self.async_plan(fid)
+        if plan is None:
+            raise KeyError(fid)
+        plan["corectii"] = corrections
+        await self._plan_store(fid).async_save(plan)
+        async_dispatcher_send(self.hass, SIGNAL_CHANGED, fid)
+
     async def async_delete(self, fid: str) -> bool:
         if fid not in self.floors:
             return False

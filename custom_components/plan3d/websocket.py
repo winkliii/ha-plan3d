@@ -10,12 +10,12 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import APP_SCHEME, DOMAIN, SIGNAL_CHANGED, UPLOAD_URL
-from .plan import PlanError, clean_name, floor_id, valid_floor_id
+from .plan import PlanError, clean_corrections, clean_name, floor_id, valid_floor_id
 
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for cmd in (ws_floors, ws_plan, ws_code, ws_delete, ws_subscribe):
+    for cmd in (ws_floors, ws_plan, ws_code, ws_delete, ws_corrections, ws_subscribe):
         websocket_api.async_register_command(hass, cmd)
 
 
@@ -85,6 +85,33 @@ async def ws_delete(
         connection.send_error(msg["id"], "not_found", "Etajul nu există")
         return
     connection.send_result(msg["id"], {"ok": True})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "plan3d/corectii",
+        vol.Required("etaj"): str,
+        vol.Required("corectii"): dict,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_corrections(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Save what the user corrected on the plan (a beam marked as such, a window that is a door, ...)."""
+    data = hass.data[DOMAIN]
+    plan = await data.async_plan(msg["etaj"]) if valid_floor_id(msg["etaj"]) else None
+    if plan is None:
+        connection.send_error(msg["id"], "not_found", "Etajul nu există")
+        return
+    try:
+        corrections = clean_corrections(msg["corectii"], plan)
+    except PlanError as err:
+        connection.send_error(msg["id"], "invalid_format", str(err))
+        return
+    await data.async_save_corrections(msg["etaj"], corrections)
+    connection.send_result(msg["id"], {"corectii": corrections})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "plan3d/subscribe"})

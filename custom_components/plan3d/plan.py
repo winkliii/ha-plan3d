@@ -104,3 +104,37 @@ def clean_plan(raw: Any) -> dict[str, Any]:
     if not plan["pereti"] and not plan["podele"]:
         raise PlanError("planul nu are nici pereți, nici podea")
     return plan
+
+
+CORRECTIONS = ("grinda", "usa", "fereastra", "gol", "sters")
+_CORR_KEY = re.compile(
+    r"(pereti|usi|ferestre|deschideri|obiecte|geamuri_acoperis|dulapuri):\d{1,4}"
+)
+
+
+def clean_corrections(raw: Any, plan: dict[str, Any]) -> dict[str, str]:
+    """Corrections made in the card: {"pereti:15": "grinda", ...}; keys must point at elements of the plan."""
+    if not isinstance(raw, dict) or len(raw) > 500:
+        raise PlanError("corecturi greșite")
+    out: dict[str, str] = {}
+    for key, value in raw.items():
+        is_kind = isinstance(value, str) and re.fullmatch(r"c:[a-zA-Z]{1,20}", value) is not None
+        if (
+            not isinstance(key, str)
+            or not _CORR_KEY.fullmatch(key)
+            or (value not in CORRECTIONS and not is_kind)
+        ):
+            raise PlanError(f"corectură greșită: {key}")
+        lista, idx = key.split(":")
+        if int(idx) >= len(plan.get(lista) or []):
+            raise PlanError(f"nu există elementul {key}")
+        if value == "grinda" and lista != "pereti":
+            raise PlanError("doar un perete poate fi grindă")
+        if value != "sters" and lista in ("geamuri_acoperis", "dulapuri"):
+            raise PlanError(f"{key} se poate doar scoate")
+        if value in ("usa", "fereastra", "gol") and lista in ("pereti", "obiecte"):
+            raise PlanError(f"{key} nu poate fi {value}")
+        if is_kind and lista != "obiecte":
+            raise PlanError("doar mobila își schimbă felul")
+        out[key] = value
+    return out

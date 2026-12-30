@@ -137,3 +137,42 @@ async def test_plan_survives_restart(hass, hass_ws_client, hass_client_no_auth, 
     await hass.async_block_till_done()
     assert [f["id"] for f in hass.data[DOMAIN].floor_list()] == ["parter"]
     assert (await hass.data[DOMAIN].async_plan("parter"))["pereti"]
+
+
+async def test_corrections_saved_and_dropped_by_new_scan(
+    hass, hass_ws_client, hass_client_no_auth, setup_plan3d
+):
+    data = hass.data["plan3d"]
+    await data.async_save("parter", "Parter", sample_plan())
+    ws = await hass_ws_client(hass)
+    good = {"pereti:1": "grinda", "ferestre:0": "usa", "obiecte:0": "c:radiator", "usi:0": "sters"}
+    await ws.send_json({"id": 1, "type": "plan3d/corectii", "etaj": "parter", "corectii": good})
+    res = await ws.receive_json()
+    assert res["success"], res
+    plan = await data.async_plan("parter")
+    assert plan["corectii"] == good
+    for i, bad in enumerate(
+        (
+            {"pereti:9": "grinda"},  # no such wall
+            {"usi:0": "grinda"},  # only walls are beams
+            {"pereti:0": "usa"},
+            {"ferestre:0": "c:radiator"},
+            {"obiecte:0": "<script>"},
+            {"altceva:0": "sters"},
+        ),
+        start=2,
+    ):
+        await ws.send_json({"id": i, "type": "plan3d/corectii", "etaj": "parter", "corectii": bad})
+        res = await ws.receive_json()
+        assert not res["success"], bad
+    await ws.send_json({"id": 20, "type": "plan3d/corectii", "etaj": "nu_exista", "corectii": {}})
+    assert (await ws.receive_json())["error"]["code"] == "not_found"
+    # a new scan from the phone replaces the plan and drops the corrections
+    await ws.send_json({"id": 21, "type": "plan3d/cod", "nume": "Parter", "etaj": "parter"})
+    cod = (await ws.receive_json())["result"]["cod"]
+    client = await hass_client_no_auth()
+    resp = await client.post(
+        f"/api/plan3d/primeste/{cod}", json={"nume": "Parter", "plan": sample_plan()}
+    )
+    assert resp.status == 200
+    assert "corectii" not in await data.async_plan("parter")

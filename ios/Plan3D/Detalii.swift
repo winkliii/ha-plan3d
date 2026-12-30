@@ -1,0 +1,178 @@
+import ARKit
+import SceneKit
+import SwiftUI
+
+/// What the LiDAR mesh finds that RoomPlan does not model: roof windows (glass on a sloped / downward-facing surface)
+/// and built-in wardrobe doors (door-classified patches on a wall, kept later only where RoomPlan has no door).
+struct Gasite {
+    var geamuri: [[String: Any]] = []   // {"t": 16 numbers, "d": [w, h, 0.05]} — z axis = into the room
+    var dulapuri: [[String: Any]] = []
+}
+
+enum Detalii {
+    static var merge: Bool { ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification) }
+
+    /// Switch the shared session to mesh + classification without resetting tracking (same coordinates as RoomPlan).
+    static func porneste(_ s: ARSession) {
+        guard merge else { return }
+        let c = ARWorldTrackingConfiguration()
+        c.sceneReconstruction = .meshWithClassification
+        c.planeDetection = [.horizontal, .vertical]
+        c.environmentTexturing = .none
+        s.run(c, options: [])
+    }
+
+    private struct Fata { let c: SIMD3<Float>; let n: SIMD3<Float>; let a: Float }
+
+    /// Looks at all mesh anchors of the session and returns the clusters found.
+    static func analizeaza(_ s: ARSession) -> Gasite {
+        guard let anchors = s.currentFrame?.anchors.compactMap({ $0 as? ARMeshAnchor }), !anchors.isEmpty else { return Gasite() }
+        var geam: [Fata] = [], usa: [Fata] = []
+        for a in anchors {
+            let g = a.geometry
+            guard let cls = g.classification else { continue }
+            let m = a.transform
+            for f in 0..<g.faces.count {
+                let k = g.clasa(cls, f)
+                guard k == .window || k == .door else { continue }
+                let ix = g.indici(f)
+                let p = ix.map { i -> SIMD3<Float> in
+                    let v = g.varf(i)
+                    let w = m * SIMD4<Float>(v.x, v.y, v.z, 1)
+                    return SIMD3(w.x, w.y, w.z)
+                }
+                let cr = cross(p[1] - p[0], p[2] - p[0])
+                let len = simd_length(cr)
+                guard len > 1e-6 else { continue }
+                let n = cr / len, c = (p[0] + p[1] + p[2]) / 3, ar = len / 2
+                if k == .window, n.y < -0.35 { geam.append(Fata(c: c, n: n, a: ar)) }
+                if k == .door, abs(n.y) < 0.3 { usa.append(Fata(c: c, n: n, a: ar)) }
+            }
+        }
+        var out = Gasite()
+        for g in grupuri(geam) where g.a >= 0.12 { if let o = cutie(g.f, minW: 0.3, minH: 0.3) { out.geamuri.append(o) } }
+        for g in grupuri(usa) where g.a >= 0.5 { if let o = cutie(g.f, minW: 0.4, minH: 1.0) { out.dulapuri.append(o) } }
+        return out
+    }
+
+    /// Connected patches on a 12 cm grid, split by facing direction.
+    private static func grupuri(_ fete: [Fata]) -> [(f: [Fata], a: Float)] {
+        let pas: Float = 0.12
+        var celule: [SIMD3<Int32>: [Int]] = [:]
+        for (i, f) in fete.enumerated() {
+            let k = SIMD3<Int32>(Int32((f.c.x / pas).rounded(.down)), Int32((f.c.y / pas).rounded(.down)), Int32((f.c.z / pas).rounded(.down)))
+            celule[k, default: []].append(i)
+        }
+        var vazut = Set<SIMD3<Int32>>(), out: [(f: [Fata], a: Float)] = []
+        for start in celule.keys where !vazut.contains(start) {
+            var coada = [start], membri: [Int] = []
+            vazut.insert(start)
+            while let k = coada.popLast() {
+                membri += celule[k] ?? []
+                for dx in -1...1 { for dy in -1...1 { for dz in -1...1 {
+                    let v = k &+ SIMD3<Int32>(Int32(dx), Int32(dy), Int32(dz))
+                    if celule[v] != nil, !vazut.contains(v) { vazut.insert(v); coada.append(v) }
+                } } }
+            }
+            // split by normal direction (two sides of a corner are two wardrobes, not one)
+            var parti: [(n: SIMD3<Float>, f: [Fata])] = []
+            for i in membri {
+                let f = fete[i]
+                if let j = parti.firstIndex(where: { dot($0.n, f.n) > 0.8 }) { parti[j].f.append(f) } else { parti.append((f.n, [f])) }
+            }
+            for p in parti { out.append((p.f, p.f.reduce(0) { $0 + $1.a })) }
+        }
+        return out
+    }
+
+    /// The rectangle a patch covers, as a transform (x along, y up the surface, z = normal into the room) + size.
+    private static func cutie(_ f: [Fata], minW: Float, minH: Float) -> [String: Any]? {
+        var n = f.reduce(SIMD3<Float>(0, 0, 0)) { $0 + $1.n * $1.a }
+        guard simd_length(n) > 1e-6 else { return nil }
+        n = simd_normalize(n)
+        let sus = SIMD3<Float>(0, 1, 0)
+        var u = cross(sus, n)
+        if simd_length(u) < 1e-3 { u = SIMD3(1, 0, 0) }
+        u = simd_normalize(u)
+        let v = simd_normalize(cross(n, u))
+        let us = f.map { dot($0.c, u) }, vs = f.map { dot($0.c, v) }, ns = f.map { dot($0.c, n) }
+        // ignore stray 5 % at each end
+        func marg(_ a: [Float]) -> (Float, Float) {
+            let s = a.sorted(), k = Int(Float(s.count) * 0.05)
+            return (s[k], s[s.count - 1 - k])
+        }
+        let (u0, u1) = marg(us), (v0, v1) = marg(vs)
+        let w = u1 - u0 + 0.1, h = v1 - v0 + 0.1
+        guard w >= minW, h >= minH, w < 4, h < 3 else { return nil }
+        let nm = ns.reduce(0, +) / Float(ns.count)
+        let c = u * ((u0 + u1) / 2) + v * ((v0 + v1) / 2) + n * nm
+        let t: [Double] = [u.x, u.y, u.z, 0, v.x, v.y, v.z, 0, n.x, n.y, n.z, 0, c.x, c.y, c.z, 1].map(Double.init)
+        return ["t": t, "d": [Double(w), Double(h), 0.05]]
+    }
+}
+
+private extension ARMeshGeometry {
+    func varf(_ i: Int) -> SIMD3<Float> {
+        let p = vertices.buffer.contents().advanced(by: vertices.offset + vertices.stride * i)
+        let f = p.assumingMemoryBound(to: Float.self)
+        return SIMD3(f[0], f[1], f[2])
+    }
+
+    func indici(_ f: Int) -> [Int] {
+        let n = faces.indexCountPerPrimitive, b = faces.bytesPerIndex
+        let p = faces.buffer.contents().advanced(by: f * n * b)
+        return (0..<n).map { k in
+            b == 4 ? Int(p.advanced(by: k * b).assumingMemoryBound(to: UInt32.self).pointee)
+                : Int(p.advanced(by: k * b).assumingMemoryBound(to: UInt16.self).pointee)
+        }
+    }
+
+    func clasa(_ s: ARGeometrySource, _ f: Int) -> ARMeshClassification {
+        let v = s.buffer.contents().advanced(by: s.offset + s.stride * f).assumingMemoryBound(to: UInt8.self).pointee
+        return ARMeshClassification(rawValue: Int(v)) ?? .none
+    }
+}
+
+/// Camera view on the shared session, with the mesh drawn as a light wireframe (windows blue, doors green).
+struct EcranDetalii: UIViewRepresentable {
+    let sesiune: ARSession
+
+    func makeCoordinator() -> Coord { Coord() }
+
+    func makeUIView(context: Context) -> ARSCNView {
+        let v = ARSCNView(frame: .zero)
+        v.session = sesiune
+        v.delegate = context.coordinator
+        v.automaticallyUpdatesLighting = true
+        Detalii.porneste(sesiune)
+        return v
+    }
+
+    func updateUIView(_ v: ARSCNView, context: Context) {}
+
+    final class Coord: NSObject, ARSCNViewDelegate {
+        func renderer(_ r: SCNSceneRenderer, nodeFor anchor: ARAnchor) -> SCNNode? {
+            guard let m = anchor as? ARMeshAnchor else { return nil }
+            return SCNNode(geometry: Self.geometrie(m.geometry))
+        }
+
+        func renderer(_ r: SCNSceneRenderer, didUpdate node: SCNNode, for anchor: ARAnchor) {
+            guard let m = anchor as? ARMeshAnchor else { return }
+            node.geometry = Self.geometrie(m.geometry)
+        }
+
+        static func geometrie(_ g: ARMeshGeometry) -> SCNGeometry {
+            let vs = SCNGeometrySource(buffer: g.vertices.buffer, vertexFormat: g.vertices.format, semantic: .vertex,
+                                       vertexCount: g.vertices.count, dataOffset: g.vertices.offset, dataStride: g.vertices.stride)
+            let data = Data(bytes: g.faces.buffer.contents(), count: g.faces.count * g.faces.indexCountPerPrimitive * g.faces.bytesPerIndex)
+            let el = SCNGeometryElement(data: data, primitiveType: .triangles, primitiveCount: g.faces.count, bytesPerIndex: g.faces.bytesPerIndex)
+            let geo = SCNGeometry(sources: [vs], elements: [el])
+            let mat = SCNMaterial()
+            mat.fillMode = .lines
+            mat.diffuse.contents = UIColor(white: 1, alpha: 0.35)
+            mat.isDoubleSided = true
+            geo.materials = [mat]
+            return geo
+        }
+    }
+}

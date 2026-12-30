@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "plan3d"
-VERSION = "0.1.3"
+VERSION = "0.2.0"
 
 STORAGE_VERSION = 1
 STORAGE_KEY = DOMAIN
@@ -22,4 +22,13 @@ MAX_ROOMS = 200
 MAX_NAME = 60
 MAX_BODY = 8 * 1024 * 1024
 
-LISTS = ("pereti", "usi", "ferestre", "deschideri", "obiecte", "podele")
+LISTS = (
+    "pereti",
+    "usi",
+    "ferestre",
+    "deschideri",
+    "obiecte",
+    "podele",
+    "geamuri_acoperis",
+    "dulapuri",
+)

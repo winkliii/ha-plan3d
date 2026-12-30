@@ -38,8 +38,28 @@ enum Export {
             let n = i < camere.count ? camere[i].nume : "Camera \(i + 1)"
             return ["nume": n, "c": centru(r)]
         }
+        // LiDAR detail pass: roof windows (merged across rooms) and built-in wardrobe doors where RoomPlan has no door
+        func poz(_ o: [String: Any]) -> SIMD3<Float> {
+            let t = o["t"] as? [Double] ?? []
+            return t.count == 16 ? SIMD3(Float(t[12]), Float(t[13]), Float(t[14])) : .zero
+        }
+        func aproape(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ r: Float) -> Bool { simd_distance(SIMD2(a.x, a.z), SIMD2(b.x, b.z)) < r }
+        var geamuri: [[String: Any]] = []
+        for g in camere.flatMap(\.gasite.geamuri) where !geamuri.contains(where: { aproape(poz($0), poz(g), 0.4) }) { geamuri.append(g) }
+        let langaUsi = s.doors.map { $0.transform.columns.3 } + s.openings.map { $0.transform.columns.3 }
+        let dulapCunoscut = s.objects.filter { $0.category == .storage }.map { $0.transform.columns.3 }
+        var dulapuri: [[String: Any]] = []
+        for d in camere.flatMap(\.gasite.dulapuri) {
+            let p = poz(d)
+            if langaUsi.contains(where: { aproape(SIMD3($0.x, $0.y, $0.z), p, 0.7) }) { continue }
+            if dulapCunoscut.contains(where: { aproape(SIMD3($0.x, $0.y, $0.z), p, 0.5) }) { continue }
+            if dulapuri.contains(where: { aproape(poz($0), p, 0.4) }) { continue }
+            dulapuri.append(d)
+        }
         return [
             "v": 1,
+            "geamuri_acoperis": geamuri,
+            "dulapuri": dulapuri,
             "pereti": s.walls.map(suprafata),
             "usi": usi,
             "ferestre": s.windows.map(suprafata),
