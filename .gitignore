@@ -6,5 +6,5 @@ __pycache__/
 .DS_Store
 .coverage
 
-# Apple YOLOv3 Core ML model (public domain, 62 MB): scripts/aduce-modelul.sh
-ios/Plan3D/YOLOv3Int8LUT.mlmodel
+# Apple YOLOv3 Core ML model (public domain, 124 MB): scripts/aduce-modelul.sh
+ios/Plan3D/YOLOv3FP16.mlmodel

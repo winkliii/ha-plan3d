@@ -22,7 +22,7 @@ final class Recunoastere {
         "thermostat": ("thermostat", 0.5),
         "lamp": ("lamp", 0.6),
     ]
-    static let raza: [String: Float] = ["table": 0.7, "bed": 1.0, "sofa": 0.9, "refrigerator": 0.6]
+    static let raza: [String: Float] = ["lamp": 1.0, "table": 0.7, "bed": 1.0, "sofa": 0.9, "refrigerator": 0.6]
     static let minVazut = 3
 
     struct Gasit {
@@ -48,7 +48,7 @@ final class Recunoastere {
     private lazy var yolo: VNCoreMLModel? = {
         let c = MLModelConfiguration()
         c.computeUnits = .all
-        guard let m = try? YOLOv3Int8LUT(configuration: c).model else { return nil }
+        guard let m = try? YOLOv3FP16(configuration: c).model else { return nil }
         return try? VNCoreMLModel(for: m)
     }()
 

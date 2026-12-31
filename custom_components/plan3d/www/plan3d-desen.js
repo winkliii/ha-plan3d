@@ -227,7 +227,17 @@ export function deseneazaPlan(T, plan, opt = {}) {
           return Math.abs(q.x) < o.d[0] / 2 + 0.1 && Math.abs(q.z) < o.d[2] / 2 + 0.1;
         })());
         if (sub) a.t[13] = sub.t[13] + sub.d[1] / 2 + a.d[1] / 2;
+        else {
+          // fără nimic sub el: lângă perete = ecran prins pe perete (televizor, fără picior); altfel ar pluti → nu se desenează
+          const p = new T.Vector3(a.t[12], a.t[13], a.t[14]);
+          // doar ce a măsurat detectorul YOLO lângă perete poate fi ecran pe perete; restul ar pluti → nu se desenează
+          if (a.det && laPerete(p) < 0.35 && !obiecte.some(o => o !== a && o.c === "television" && o.t && dist(o, a) < 0.8)) a.c = "television";
+          else scoase.add(a);
+        }
       }
+      // aceeași lampă / același monitor văzut de două ori puțin mutat = unul (rămâne cel văzut de mai multe ori)
+      const razaDubla = { monitor: 0.35, lamp: 1.2, plant: 0.6, thermostat: 0.5 }[a.c];
+      if (razaDubla && obiecte.some(o => o !== a && o.ai && o.c === a.c && !scoase.has(o) && o.t && dist(o, a) < razaDubla && ((o.n || 0) > (a.n || 0) || ((o.n || 0) === (a.n || 0) && obiecte.indexOf(o) < obiecte.indexOf(a))))) scoase.add(a);
     }
     obiecte = obiecte.filter(o => !scoase.has(o));
   }
