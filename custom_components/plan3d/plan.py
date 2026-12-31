@@ -97,6 +97,8 @@ def clean_plan(raw: Any) -> dict[str, Any]:
             if key == "pereti" and isinstance(item.get("pc"), list) and 3 <= len(item["pc"]) <= 60:
                 # the real outline of the wall in its own x / y (sloped attic walls)
                 el["pc"] = [_nums(p, 2, what) for p in item["pc"]]
+            if key == "recunoscute" and item.get("det") == 1:
+                el["det"] = 1  # found by the YOLO detector (box measured with LiDAR)
             if key == "recunoscute" and isinstance(item.get("n"), int) and not isinstance(item.get("n"), bool):
                 # how many distinct moments the phone saw it
                 el["n"] = max(0, min(item["n"], 9999))

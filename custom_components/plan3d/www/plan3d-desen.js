@@ -210,6 +210,16 @@ export function deseneazaPlan(T, plan, opt = {}) {
       if (a.c === "builtin" && rp.some(o => o.c === "storage" && o.d[1] > 1.4 && dist(o, a) < Math.max(o.d[0], o.d[2]) / 2 + 0.6)) scoase.add(a);
       if (a.c === "stairs" && obiecte.some(o => o.c === "golscara" && dist(o, a) < 2)) scoase.add(a);
       if (a.c === "plant" && rp.some(o => dist(o, a) < 0.3)) scoase.add(a);
+      // YOLO: ce are deja RoomPlan (măsurat mai bine) rămâne al lui; masa peste un „dulap” jos îl face birou
+      const acelasi = { chair: ["chair"], sofa: ["sofa"], bed: ["bed"], toilet: ["toilet"], sink: ["sink"], refrigerator: ["refrigerator"],
+        oven: ["oven", "stove"], table: ["table", "desk", "storage"], laptop: [], keyboard: [] }[a.c];
+      if (a.det && acelasi) {
+        const lang = rp.find(o => acelasi.includes(o.c) && dist(o, a) < Math.max(o.d[0], o.d[2]) / 2 + 0.6);
+        if (a.c === "table" && lang && lang.c === "storage" && lang.d[1] > 0.55 && lang.d[1] < 0.95 && !lang.felAles) { lang.c = "desk"; lang.felAles = true; }
+        if (lang || a.c === "keyboard") scoase.add(a);
+      }
+      // laptopul / monitorul stau pe masa de sub ele
+      if (a.c === "laptop") a.c = "monitor";
       if (a.c === "monitor") {
         // pe biroul / masa de sub el
         const sub = obiecte.find(o => !o.ai && ["desk", "table", "storage"].includes(o.c) && o.t && (() => {
@@ -812,7 +822,8 @@ export function aplicaCorectiile(plan) {
       x.ai = true;
       // recunoașterea pe imagine spune CE e în cadru, nu UNDE: dulapurile, birourile, dușul, scara ies puse aleator
       // → rămân doar lucrurile mici, văzute de aproape (monitor, termostat, plantă, lampă); restul doar dacă e corectat de mână
-      if (!["monitor", "thermostat", "plant", "lamp"].includes(x.c) && !(typeof c === "string" && c.startsWith("c:"))) continue;
+      // găsite cu detectorul YOLO (chenar măsurat cu LiDAR, det = 1) rămân toate
+      if (!x.det && !["monitor", "thermostat", "plant", "lamp"].includes(x.c) && !(typeof c === "string" && c.startsWith("c:"))) continue;
     }
     if ((k === "obiecte" || k === "recunoscute") && typeof c === "string") {
       // părți despărțite cu „;”: c:<fel>, m:<x>,<z> (mutat, cm), intors
