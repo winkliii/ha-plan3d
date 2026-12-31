@@ -48,6 +48,17 @@ export function deseneazaPlan(T, plan, opt = {}) {
     ...(plan.deschideri || []).map(x => ({ ...x, fel: "gol" })),
   ].map(g => ({ ...g, m: mat4(g.t) }));
   const folosite = new Set();
+  // în ce parte se deschide o ușă: spre camera care nu e hol (ușile de cameră se deschid spre cameră); altfel +z
+  const camere = (plan.camere || []).filter(c => Array.isArray(c.c));
+  const eHol = c => /hol|coridor|antreu|hall/i.test(String(c.nume || "").normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+  const spreCamera = u => {
+    if (!camere.length || !u.m) return 1;
+    const c = new T.Vector3().setFromMatrixPosition(u.m), z = new T.Vector3().setFromMatrixColumn(u.m, 2).normalize();
+    const cea = p => camere.reduce((b, k) => { const d = Math.hypot(k.c[0] - p.x, k.c[2] - p.z); return d < b.d ? { d, k } : b; }, { d: Infinity }).k;
+    const plus = cea(c.clone().addScaledVector(z, 0.8)), minus = cea(c.clone().addScaledVector(z, -0.8));
+    if (plus && minus && eHol(plus) !== eHol(minus)) return eHol(plus) ? -1 : 1;
+    return 1;
+  };
   const pereti = (plan.pereti || []).map(w => ({ ...w, m: mat4(w.t) }));
   const eticheta = (me, el) => { if (el) me.traverse(x => { x.userData.el = el; }); return me; };
   for (const w of pereti) {
@@ -90,20 +101,37 @@ export function deseneazaPlan(T, plan, opt = {}) {
       me.matrix.copy(w.m).multiply(new T.Matrix4().makeTranslation((x0 + x1) / 2, (y0 + y1) / 2, 0));
       continut.add(eticheta(umbre(me), w.el));
     };
+    // peretele cu forma lui reală (mansardă: marginea de sus înclinată), cu golurile ușilor / ferestrelor tăiate în el
+    const contur = Array.isArray(w.pc) && w.pc.length >= 3 ? taieSus(w.pc, susTaiat) : null;
+    if (contur && contur.length >= 3) {
+      const sh = new T.Shape(contur.map(p => new T.Vector2(p[0], p[1])));
+      for (const o of pe) {
+        const y1 = Math.min(o.sus, susTaiat - 0.005);
+        if (y1 - o.jos < 0.02) continue;
+        sh.holes.push(new T.Shape([new T.Vector2(o.a, o.jos), new T.Vector2(o.b, o.jos), new T.Vector2(o.b, y1), new T.Vector2(o.a, y1)]));
+      }
+      const geo = new T.ExtrudeGeometry(sh, { depth: gros, bevelEnabled: false });
+      geo.translate(0, 0, -gros / 2);
+      const me = new T.Mesh(geo, [M(C.perete, { roughness: 0.9 }), M(C.capac)]);
+      me.matrixAutoUpdate = false; me.matrix.copy(w.m);
+      continut.add(eticheta(umbre(me), w.el));
+    }
     let x = -L / 2;
     for (const o of pe) {
-      if (o.a > x) bucata(x, o.a, -H / 2, H / 2);
-      bucata(Math.max(o.a, x), o.b, -H / 2, o.jos);
-      bucata(Math.max(o.a, x), o.b, o.sus, H / 2);
+      if (!contur) {
+        if (o.a > x) bucata(x, o.a, -H / 2, H / 2);
+        bucata(Math.max(o.a, x), o.b, -H / 2, o.jos);
+        bucata(Math.max(o.a, x), o.b, o.sus, H / 2);
+      }
       x = Math.max(x, o.b);
       // ușa / fereastra în golul ei, în cadrul peretelui
       const loc = new T.Matrix4().copy(w.m).multiply(new T.Matrix4().makeTranslation((o.a + o.b) / 2, 0, 0));
       const n0 = continut.children.length;
       if (o.g.fel === "fereastra") fereastra(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros);
-      if (o.g.fel === "usa") usa(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros, o.g.deschisa, o.g.inv, o.g.bal);
+      if (o.g.fel === "usa") usa(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros, o.g.deschisa, spreCamera(o.g) * (o.g.inv ? -1 : 1), o.g.bal, o.g.geam);
       continut.children.slice(n0).forEach(ch => eticheta(ch, o.g.el));
     }
-    if (x < L / 2) bucata(x, L / 2, -H / 2, H / 2);
+    if (x < L / 2 && !contur) bucata(x, L / 2, -H / 2, H / 2);
   }
 
   // --- mobila ---
@@ -130,7 +158,7 @@ export function deseneazaPlan(T, plan, opt = {}) {
       return laPerete(nz) <= laPerete(pz) ? 1 : -1;
     })();
     if (m.elements[13] - d[1] / 2 > taieY - 0.05) continue; // tot deasupra tăieturii
-    const g = mobila(T, M, o.c, d, fata);
+    const g = mobila(T, M, o.c, d, o.intors ? -fata : fata, o.a || []);
     g.matrixAutoUpdate = false; g.matrix.copy(m);
     continut.add(eticheta(umbre(g), o.el));
   }
@@ -239,25 +267,38 @@ function fereastra(T, rad, M, loc, w, y0, y1, gros) {
   rad.add(g);
 }
 
-function usa(T, rad, M, loc, w, y0, y1, gros, deschisa, inv, bal) {
+function usa(T, rad, M, loc, w, y0, y1, gros, deschisa, S, bal, geam) {
   if (y1 - y0 < 0.02) return;
   const g = new T.Group(); g.matrixAutoUpdate = false; g.matrix.copy(loc);
   const h = y1 - y0, f = 0.05, toc = M(C.toc, { roughness: 0.5 });
   piesa(T, g, new T.BoxGeometry(f, h, gros + 0.02), toc, -w / 2 + f / 2, (y0 + y1) / 2, 0);
   piesa(T, g, new T.BoxGeometry(f, h, gros + 0.02), toc, w / 2 - f / 2, (y0 + y1) / 2, 0);
-  // foaia ușii: RoomPlan nu spune partea în care se deschide nici balamaua → implicit spre -z, balama în stânga;
-  // „se deschide invers” = spre +z, „balamaua invers” = în dreapta (corecturi din card)
-  const lat = w - 2 * f, sz = inv ? 1 : -1, sx = bal ? -1 : 1;
-  const piv = new T.Group(); piv.position.set(sx * (-w / 2 + f), 0, sz * gros / 2); g.add(piv);
-  piv.rotation.y = deschisa ? sz * sx * Math.PI * 0.42 : 0;
-  piesa(T, piv, new T.BoxGeometry(lat, h - 0.02, 0.04), M(C.usa, { roughness: 0.55 }), sx * lat / 2, (y0 + y1) / 2, deschisa ? sz * 0.02 : -sz * gros / 2);
-  piesa(T, piv, new T.SphereGeometry(0.03, 12, 8), M(C.maner, { metalness: 0.7, roughness: 0.3 }), sx * (lat - 0.08), y0 + 1.0, deschisa ? sz * 0.06 : -sz * (gros / 2 - 0.04));
+  // foaia ușii: S = partea în care se deschide (±z în cadrul peretelui), balamaua în stânga (sx = 1) sau dreapta (-1).
+  // Pivotul stă pe fața peretelui dinspre S; deschisă, foaia se rotește spre S (x → S·z).
+  const lat = w - 2 * f, sx = bal ? -1 : 1;
+  const piv = new T.Group(); piv.position.set(sx * (-w / 2 + f), 0, S * gros / 2); g.add(piv);
+  piv.rotation.y = deschisa ? -S * sx * Math.PI * 0.42 : 0;
+  const zf = deschisa ? S * 0.02 : -S * gros / 2, hy = (y0 + y1) / 2;
+  if (geam) {
+    // ușă cu geam: ramă de lemn + panou de sticlă
+    const lemn = M(C.usa, { roughness: 0.55 }), r = 0.09;
+    piesa(T, piv, new T.BoxGeometry(lat, r, 0.04), lemn, sx * lat / 2, y1 - 0.01 - r / 2, zf);
+    piesa(T, piv, new T.BoxGeometry(lat, 0.25, 0.04), lemn, sx * lat / 2, y0 + 0.125, zf);
+    piesa(T, piv, new T.BoxGeometry(r, h - 0.02, 0.04), lemn, sx * r / 2, hy, zf);
+    piesa(T, piv, new T.BoxGeometry(r, h - 0.02, 0.04), lemn, sx * (lat - r / 2), hy, zf);
+    piesa(T, piv, new T.BoxGeometry(lat - 2 * r, h - 0.36 - r, 0.012), M(C.sticla, { transparent: true, opacity: 0.4, roughness: 0.05, metalness: 0.1 }),
+      sx * lat / 2, y0 + 0.25 + (h - 0.36 - r) / 2, zf);
+  } else {
+    piesa(T, piv, new T.BoxGeometry(lat, h - 0.02, 0.04), M(C.usa, { roughness: 0.55 }), sx * lat / 2, hy, zf);
+  }
+  piesa(T, piv, new T.SphereGeometry(0.03, 12, 8), M(C.maner, { metalness: 0.7, roughness: 0.3 }), sx * (lat - 0.08), y0 + 1.0, zf + (deschisa ? S * 0.04 : S * 0.04));
   rad.add(g);
 }
 
 // Mobila: în coordonatele obiectului (centrul cutiei la 0, dimensiunile d = [lățime x, înălțime y, adâncime z]);
 // fata = +1 dacă partea din față e spre +z (spatele lipit de perete la -z), -1 invers.
-function mobila(T, M, cat, d, fata) {
+function mobila(T, M, cat, d, fata, a = []) {
+  const are = x => a.some(v => String(v).toLowerCase().includes(x.toLowerCase()));
   const g = new T.Group();
   const [w, h, l] = [Math.max(d[0], 0.05), Math.max(d[1], 0.05), Math.max(d[2], 0.03)];
   const jos = -h / 2;
@@ -294,6 +335,26 @@ function mobila(T, M, cat, d, fata) {
     case "chair": {
       const hs = Math.min(0.46, h * 0.55);
       const lemn = M(C.lemnDeschis, { roughness: 0.6 });
+      if (are("stool")) {
+        // taburet: șezut rotund, fără spătar
+        const r = Math.min(w, l) * 0.45;
+        picioare(h - 0.04, 0.015, M("#5b5f66", { metalness: 0.4 }), Math.min(w, l) * 0.2);
+        piesa(T, g, new T.CylinderGeometry(r, r, 0.04, 20), M("#6f7f99", { roughness: 0.9 }), 0, jos + h - 0.02, 0);
+        break;
+      }
+      if (are("swivel") || are("star")) {
+        // scaun de birou: picior central pe stea cu 5 brațe, șezut, spătar, cotiere
+        const neg = M("#2d3036", { roughness: 0.5, metalness: 0.3 });
+        for (let i = 0; i < 5; i++) {
+          const b = piesa(T, g, new T.BoxGeometry(Math.min(w, l) * 0.48, 0.03, 0.04), neg, 0, jos + 0.06, 0);
+          b.rotation.y = i * Math.PI * 2 / 5; b.translateX(Math.min(w, l) * 0.22);
+        }
+        piesa(T, g, new T.CylinderGeometry(0.025, 0.025, hs - 0.08, 10), neg, 0, jos + 0.06 + (hs - 0.08) / 2, 0);
+        piesa(T, g, R(w * 0.85, 0.07, l * 0.8, 0.03), M("#39404a", { roughness: 0.9 }), 0, jos + hs, Z(l * 0.05));
+        if (h > hs + 0.15) piesa(T, g, R(w * 0.8, h - hs - 0.04, 0.07, 0.03), M("#39404a", { roughness: 0.9 }), 0, jos + hs + (h - hs) / 2, spate + Z(0.06));
+        if (!are("armmissing")) for (const sx of [-1, 1]) piesa(T, g, R(0.05, 0.04, l * 0.45, 0.015), neg, sx * w * 0.42, jos + hs + 0.2, Z(l * 0.05));
+        break;
+      }
       picioare(hs, 0.02, lemn, 0.06);
       piesa(T, g, R(w * 0.92, 0.05, l * 0.92, 0.02), M("#6f7f99", { roughness: 0.9 }), 0, jos + hs, 0);
       if (h > hs + 0.15) piesa(T, g, R(w * 0.9, h - hs - 0.02, 0.05, 0.02), lemn, 0, jos + hs + (h - hs) / 2, spate + Z(0.04));
@@ -301,11 +362,27 @@ function mobila(T, M, cat, d, fata) {
     }
     case "table": {
       const lemn = M(C.lemnDeschis, { roughness: 0.55 });
+      if (are("circular")) {
+        const top = piesa(T, g, new T.CylinderGeometry(0.5, 0.5, 0.04, 32), lemn, 0, jos + h - 0.02, 0);
+        top.scale.set(w, 1, l);
+        piesa(T, g, new T.CylinderGeometry(0.04, 0.05, h - 0.04, 12), M("#5b5f66", { metalness: 0.4 }), 0, jos + (h - 0.04) / 2, 0);
+        piesa(T, g, new T.CylinderGeometry(Math.min(w, l) * 0.25, Math.min(w, l) * 0.28, 0.03, 20), M("#5b5f66", { metalness: 0.4 }), 0, jos + 0.015, 0);
+        break;
+      }
       piesa(T, g, R(w, 0.04, l, 0.015), lemn, 0, jos + h - 0.02, 0);
       picioare(h - 0.04, 0.025, M("#5b5f66", { metalness: 0.4, roughness: 0.4 }), 0.07);
       break;
     }
     case "storage": {
+      if (are("shelf")) {
+        // raft deschis: laterale, spate și polițe
+        const lm = M(C.lemnDeschis, { roughness: 0.6 }), gr = 0.025;
+        for (const sx of [-1, 1]) piesa(T, g, new T.BoxGeometry(gr, h, l), lm, sx * (w / 2 - gr / 2), 0, 0);
+        piesa(T, g, new T.BoxGeometry(w, h, 0.01), lm, 0, 0, spate + Z(0.005));
+        const n = Math.max(2, Math.round(h / 0.35));
+        for (let i = 0; i <= n; i++) piesa(T, g, new T.BoxGeometry(w - 2 * gr, gr, l), lm, 0, jos + gr / 2 + (h - gr) * i / n, 0);
+        break;
+      }
       piesa(T, g, R(w, h, l, 0.015), M(C.dulap, { roughness: 0.6 }), 0, 0, 0);
       const n = Math.max(1, Math.round(w / 0.5)), fz = l / 2 * fata + 0.003 * fata;
       const linie = M("#a8a196");
@@ -375,6 +452,24 @@ function mobila(T, M, cat, d, fata) {
     case "fireplace": {
       piesa(T, g, R(w, h, l, 0.02), M("#a7a29a"), 0, 0, 0);
       piesa(T, g, new T.BoxGeometry(w * 0.6, h * 0.5, 0.01), M("#2a1c14", { emissive: "#3a1405" }), 0, jos + h * 0.3, (l / 2 + 0.005) * fata);
+      break;
+    }
+    case "desk": {
+      const lemn = M(C.lemnDeschis, { roughness: 0.55 });
+      piesa(T, g, R(w, 0.035, l, 0.01), lemn, 0, jos + h - 0.0175, 0);
+      const lc = Math.min(0.42, w * 0.35);
+      piesa(T, g, R(lc, h - 0.035, l * 0.92, 0.01), M(C.dulap, { roughness: 0.6 }), w / 2 - lc / 2, jos + (h - 0.035) / 2, 0);
+      for (let i = 1; i <= 3; i++) piesa(T, g, new T.BoxGeometry(lc * 0.9, 0.006, 0.006), M("#a8a196"), w / 2 - lc / 2, jos + (h - 0.035) * i / 4, (l * 0.46 + 0.003) * fata);
+      piesa(T, g, new T.BoxGeometry(0.04, h - 0.035, l * 0.9), M("#5b5f66", { metalness: 0.4, roughness: 0.4 }), -w / 2 + 0.04, jos + (h - 0.035) / 2, 0);
+      break;
+    }
+    case "monitor": {
+      const ec = M(C.negru, { roughness: 0.3, metalness: 0.2 });
+      const hs = Math.max(0.1, h * 0.35);
+      piesa(T, g, R(w, h - hs, 0.03, 0.008), ec, 0, jos + hs + (h - hs) / 2, 0);
+      piesa(T, g, new T.BoxGeometry(w * 0.96, (h - hs) * 0.92, 0.004), M(C.ecran, { roughness: 0.15, emissive: "#0d1626" }), 0, jos + hs + (h - hs) / 2, 0.017 * fata);
+      piesa(T, g, new T.BoxGeometry(0.04, hs, 0.04), ec, 0, jos + hs / 2, -0.05 * fata);
+      piesa(T, g, R(Math.min(0.25, w * 0.5), 0.015, Math.min(0.2, l), 0.005), ec, 0, jos + 0.0075, -0.05 * fata);
       break;
     }
     case "radiator": {
@@ -496,6 +591,11 @@ export function regleazaPlanul(plan) {
   }
   L.forEach(x => {
     const u = Math.cos(ang(x.w) - x.u) >= 0 ? x.u : x.u + Math.PI;
+    if (Array.isArray(x.w.pc) && x.w.d[0] > 0) {
+      // capetele mutate la colțuri: conturul se întinde odată cu peretele (orientarea peretelui se păstrează)
+      const k = x.len / x.w.d[0];
+      x.w.pc = x.w.pc.map(p => [p[0] * k, p[1]]);
+    }
     pune(x.w, x.c, u, x.w.t[13]); x.w.d = [x.len, x.w.d[1], x.w.d[2]];
   });
   // colțurile podelei: lipite de cel mai apropiat colț de pereți (< 35 cm)
@@ -531,7 +631,12 @@ export function aplicaCorectiile(plan) {
     }
     if (k === "usi" && (c === "deschide_invers" || c === "ambele_invers")) x.inv = true;
     if (k === "usi" && (c === "balama_invers" || c === "ambele_invers")) x.bal = true;
+    if (k === "usi" && typeof c === "string" && c.startsWith("u:")) {
+      const f = c.slice(2).split(",");
+      x.inv = f.includes("inv"); x.bal = f.includes("bal"); x.geam = f.includes("geam");
+    }
     if (k === "obiecte" && typeof c === "string" && c.startsWith("c:")) { x.c = c.slice(2); P.obiecte.push(x); continue; }
+    if (k === "obiecte" && c === "intors") { x.intors = true; P.obiecte.push(x); continue; }
     if (unde[c] && k !== "obiecte") {
       if (c === "usa" && k !== "usi" && x.t && x.d) {
         // geam / gol făcut ușă: pornește de la podea
@@ -543,4 +648,16 @@ export function aplicaCorectiile(plan) {
     P[k].push(x);
   }
   return P;
+}
+
+// conturul unui perete tăiat la înălțimea y (Sutherland–Hodgman pe semiplanul y <= sus)
+function taieSus(pc, sus) {
+  if (!isFinite(sus)) return pc;
+  const out = [];
+  for (let i = 0; i < pc.length; i++) {
+    const a = pc[i], b = pc[(i + 1) % pc.length], ina = a[1] <= sus, inb = b[1] <= sus;
+    if (ina) out.push(a);
+    if (ina !== inb) { const t = (sus - a[1]) / (b[1] - a[1]); out.push([a[0] + (b[0] - a[0]) * t, sus]); }
+  }
+  return out;
 }

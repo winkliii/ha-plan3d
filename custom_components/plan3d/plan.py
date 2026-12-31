@@ -84,6 +84,19 @@ def clean_plan(raw: Any) -> dict[str, Any]:
                 el["d"] = _nums(item.get("d"), 3, what)
             if key == "obiecte":
                 el["c"] = re.sub(r"[^a-zA-Z_]", "", str(item.get("c") or "obiect"))[:30] or "obiect"
+                attrs = item.get("a")
+                if isinstance(attrs, list):
+                    # RoomPlan attributes: dining / stool / swivel, star, coffee, circularElliptic, lShaped, cabinet, shelf…
+                    el["a"] = [
+                        re.sub(r"[^a-zA-Z]", "", str(x))[:30]
+                        for x in attrs[:8]
+                        if isinstance(x, str)
+                    ]
+            if key != "podele" and item.get("q") in (0, 1, 2):
+                el["q"] = item["q"]
+            if key == "pereti" and isinstance(item.get("pc"), list) and 3 <= len(item["pc"]) <= 60:
+                # the real outline of the wall in its own x / y (sloped attic walls)
+                el["pc"] = [_nums(p, 2, what) for p in item["pc"]]
             if key == "usi" and item.get("deschisa") is True:
                 el["deschisa"] = True
             out.append(el)
@@ -111,9 +124,9 @@ def clean_plan(raw: Any) -> dict[str, Any]:
                 return v if math.isfinite(v) else None
             if isinstance(v, str):
                 return clean_name(v)
-            if isinstance(v, list) and depth < 2:
+            if isinstance(v, list) and depth < 3:
                 return [simple(x, depth + 1) for x in v[:MAX_ROOMS]]
-            if isinstance(v, dict) and depth < 2:
+            if isinstance(v, dict) and depth < 3:
                 return {clean_name(k)[:20]: simple(x, depth + 1) for k, x in list(v.items())[:20]}
             return None
 
@@ -134,6 +147,7 @@ CORRECTIONS = (
     "ambele_invers",
 )
 _VELUX = re.compile(r"v:-?\d{1,4}:-?1")
+_DOOR_FLAGS = re.compile(r"u:(inv|bal|geam)(,(inv|bal|geam)){0,2}")
 _CORR_KEY = re.compile(
     r"(pereti|usi|ferestre|deschideri|obiecte|geamuri_acoperis|dulapuri):\d{1,4}"
 )
@@ -147,10 +161,11 @@ def clean_corrections(raw: Any, plan: dict[str, Any]) -> dict[str, str]:
     for key, value in raw.items():
         is_kind = isinstance(value, str) and re.fullmatch(r"c:[a-zA-Z]{1,20}", value) is not None
         is_velux = isinstance(value, str) and _VELUX.fullmatch(value) is not None
+        is_door = isinstance(value, str) and _DOOR_FLAGS.fullmatch(value) is not None
         if (
             not isinstance(key, str)
             or not _CORR_KEY.fullmatch(key)
-            or (value not in CORRECTIONS and not is_kind and not is_velux)
+            or (value not in CORRECTIONS and not is_kind and not is_velux and not is_door)
         ):
             raise PlanError(f"corectură greșită: {key}")
         lista, idx = key.split(":")
@@ -162,10 +177,17 @@ def clean_corrections(raw: Any, plan: dict[str, Any]) -> dict[str, str]:
             raise PlanError(f"{key} se poate doar scoate")
         if value in ("usa", "fereastra", "gol") and lista in ("pereti", "obiecte"):
             raise PlanError(f"{key} nu poate fi {value}")
+        if is_door and lista != "usi":
+            raise PlanError("doar o ușă are geam / sens")
         if is_velux and lista != "pereti":
             raise PlanError("geamul de acoperiș se pune pe un perete")
-        if value in ("deschide_invers", "balama_invers", "ambele_invers") and lista != "usi":
+        if (
+            value in ("deschide_invers", "balama_invers", "ambele_invers", "intors")
+            and lista != "usi"
+        ):
             raise PlanError("doar o ușă se deschide invers")
+        if value == "intors" and lista != "obiecte":
+            raise PlanError("doar mobila se poate întoarce")
         if is_kind and lista != "obiecte":
             raise PlanError("doar mobila își schimbă felul")
         out[key] = value

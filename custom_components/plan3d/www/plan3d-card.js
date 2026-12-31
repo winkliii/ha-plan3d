@@ -3,7 +3,7 @@
 // de o singură folosință (plan3d/cod) și deschide aplicația pe telefon. Merge și cu un fișier GLB / OBJ (config modele: [{nume, url}]).
 // Config: type: custom:plan3d-card, id: casa, titlu, inaltime: 560, taietura: 80, doar_iconite, fara_comutare, puncte: [{e, m, p:[x,y,z], n}].
 // Punctele se pun din card: „✎ Pune entități” → clic pe plan → alegi entitatea → „Salvează” (scrie în configul tabloului).
-const P3_VER = "0.2.1";
+const P3_VER = "0.2.2";
 const P3_COMUTA = ["light", "switch", "input_boolean", "fan"];
 const P3_DOMENII = ["light", "switch", "input_boolean", "fan", "sensor", "binary_sensor", "climate", "cover", "lock", "media_player", "camera", "valve"];
 const P3_ICON = { light: "mdi:lightbulb", switch: "mdi:toggle-switch-variant", input_boolean: "mdi:toggle-switch-variant", fan: "mdi:fan",
@@ -603,22 +603,25 @@ class Plan3dCard extends HTMLElement {
       geamuri_acoperis: "Geam de acoperiș", dulapuri: "Dulap în perete" };
     const OPT = {
       pereti: [["grinda", "E doar o grindă (sus)"], ["velux", "Deasupra, aici, e un geam de acoperiș (Velux)"], ["sters", "Nu e perete — scoate-l"]],
-      usi: [["deschide_invers", "Se deschide în partea cealaltă"], ["balama_invers", "Balamaua e pe partea cealaltă"],
-        ["ambele_invers", "Ambele invers"], ["fereastra", "E geam"], ["gol", "E gol, fără ușă"], ["sters", "Scoate-o"]],
+      usi: [["f:geam", "Ușă cu geam"], ["f:inv", "Se deschide în partea cealaltă"], ["f:bal", "Balamaua e pe partea cealaltă"],
+        ["fereastra", "E geam (fereastră)"], ["gol", "E gol, fără ușă"], ["sters", "Scoate-o"]],
       ferestre: [["usa", "E ușă"], ["gol", "E gol, fără geam"], ["sters", "Scoate-l"]],
       deschideri: [["usa", "E ușă"], ["fereastra", "E geam"], ["sters", "Scoate-l"]],
       geamuri_acoperis: [["sters", "Nu e acolo — scoate-l"]],
       dulapuri: [["sters", "Nu e acolo — scoate-l"]],
-      obiecte: [["sters", "Nu e acolo — scoate-o"], ...Object.entries({ storage: "dulap / raft", bed: "pat", table: "masă", chair: "scaun", sofa: "canapea",
+      obiecte: [["sters", "Nu e acolo — scoate-o"], ["intors", "E întors (fața / ușile pe partea cealaltă)"], ...Object.entries({ storage: "dulap / raft", bed: "pat", table: "masă", chair: "scaun", sofa: "canapea",
         television: "televizor", toilet: "WC", sink: "chiuvetă", bathtub: "cadă / duș", washerDryer: "mașină de spălat", refrigerator: "frigider",
-        stove: "aragaz", radiator: "calorifer", basket: "coș de rufe", plant: "plantă" }).map(([k, t]) => ["c:" + k, "E de fapt: " + t])],
+        stove: "aragaz", radiator: "calorifer", basket: "coș de rufe", plant: "plantă", desk: "birou", monitor: "monitor" }).map(([k, t]) => ["c:" + k, "E de fapt: " + t])],
     }[lista] || [];
+    // corecturile vechi (deschide_invers / balama_invers / ambele_invers) citite ca bife
+    const steaguri = typeof acum === "string" && acum.startsWith("u:") ? acum.slice(2).split(",")
+      : acum === "deschide_invers" ? ["inv"] : acum === "balama_invers" ? ["bal"] : acum === "ambele_invers" ? ["inv", "bal"] : [];
     let fel = "";
     if (lista === "obiecte") {
       const i = +el.split(":")[1], c = ((this._planRp.obiecte || [])[i] || {}).c;
       const RO = { storage: "dulap / raft", bed: "pat", table: "masă", chair: "scaun", sofa: "canapea", television: "televizor", toilet: "WC", sink: "chiuvetă",
         bathtub: "cadă", refrigerator: "frigider", stove: "aragaz", oven: "cuptor", washerDryer: "mașină de spălat", dishwasher: "mașină de vase", stairs: "scări",
-        fireplace: "șemineu", radiator: "calorifer", basket: "coș de rufe", plant: "plantă" };
+        fireplace: "șemineu", radiator: "calorifer", basket: "coș de rufe", plant: "plantă", desk: "birou", monitor: "monitor" };
       const cc = typeof cor[el] === "string" && cor[el].startsWith("c:") ? cor[el].slice(2) : c;
       fel = RO[cc] || cc || "";
     }
@@ -626,7 +629,11 @@ class Plan3dCard extends HTMLElement {
     const f = document.createElement("div");
     f.className = "ed";
     f.innerHTML = `<b>🛠 ${NUME[lista] || "Element"}${fel ? " (" + this._esc(fel) + ")" : ""}</b>
-      <div class="ls">${OPT.map(([k, t]) => `<div data-k="${k}" class="${acum === k ? "on" : ""}">${acum === k ? "✔" : "•"} ${this._esc(t)}</div>`).join("")}
+      <div class="ls">${OPT.map(([k, t]) => {
+        // la uși: bifele (cu geam, sens, balama) se pot combina — valoarea „u:geam,inv”
+        const pus = k.startsWith("f:") ? steaguri.includes(k.slice(2)) : acum === k;
+        return `<div data-k="${k}" class="${pus ? "on" : ""}">${k.startsWith("f:") ? (pus ? "☑" : "☐") : (pus ? "✔" : "•")} ${this._esc(t)}</div>`;
+      }).join("")}
       ${acum ? `<div data-k="">↺ ${String(acum).startsWith("v:") ? "Scoate geamul de acoperiș" : "Cum a fost scanat"}</div>` : ""}</div>
       <div class="bt"><button class="nu">Închide</button></div>`;
     this._sc.appendChild(f);
@@ -634,6 +641,11 @@ class Plan3dCard extends HTMLElement {
     f.querySelectorAll("[data-k]").forEach(d => d.onclick = async () => {
       const nou = Object.assign({}, cor);
       let k = d.dataset.k;
+      if (k.startsWith("f:")) {
+        const s = new Set(steaguri), x = k.slice(2);
+        s.has(x) ? s.delete(x) : s.add(x);
+        k = s.size ? "u:" + ["geam", "inv", "bal"].filter(y => s.has(y)).join(",") : "";
+      }
       if (k === "velux") {
         // locul atins pe perete: cât de departe de mijlocul peretelui și din ce parte (în coordonatele planului)
         const T = this._T, i = +el.split(":")[1], w = (this._planRp.pereti || [])[i];

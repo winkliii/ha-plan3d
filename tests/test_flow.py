@@ -168,6 +168,7 @@ async def test_corrections_saved_and_dropped_by_new_scan(
             {"usi:0": "v:10:1"},  # a roof window sits on a wall
             {"pereti:0": "balama_invers"},
             {"pereti:0": "v:10:2"},
+            {"pereti:0": "intors"},
         ),
         start=2,
     ):

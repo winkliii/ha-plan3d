@@ -12,7 +12,18 @@ enum Export {
             [t.columns.0, t.columns.1, t.columns.2, t.columns.3].flatMap { [Double($0.x), Double($0.y), Double($0.z), Double($0.w)] }
         }
         func d(_ v: simd_float3) -> [Double] { [Double(v.x), Double(v.y), Double(v.z)] }
-        func suprafata(_ x: CapturedRoom.Surface) -> [String: Any] { ["t": m(x.transform), "d": d(x.dimensions)] }
+        func incredere(_ c: CapturedRoom.Confidence) -> Int { switch c { case .high: 2; case .medium: 1; default: 0 } }
+        func suprafata(_ x: CapturedRoom.Surface) -> [String: Any] {
+            var o: [String: Any] = ["t": m(x.transform), "d": d(x.dimensions), "q": incredere(x.confidence)]
+            // the real outline of the wall (sloped attic walls, steps) in the wall's own coordinates, when not a plain rectangle
+            let pc = x.polygonCorners
+            if pc.count >= 3 {
+                let a = x.dimensions.x / 2, b = x.dimensions.y / 2
+                let dreptunghi = pc.count == 4 && pc.allSatisfy { abs(abs($0.x) - a) < 0.03 && abs(abs($0.y) - b) < 0.03 }
+                if !dreptunghi { o["pc"] = pc.map { [Double($0.x), Double($0.y)] } }
+            }
+            return o
+        }
         func colturi(_ x: CapturedRoom.Surface) -> [[Double]] {
             var loc = x.polygonCorners
             if loc.count < 3 {
@@ -31,7 +42,9 @@ enum Export {
             return o
         }
         let obiecte: [[String: Any]] = s.objects.map { o in
-            ["t": m(o.transform), "d": d(o.dimensions), "c": nume(o.category)]
+            ["t": m(o.transform), "d": d(o.dimensions), "c": nume(o.category), "q": incredere(o.confidence),
+             // chair: dining / stool / swivel, star legs, arms; table: coffee / dining, round / L; sofa: L-shaped; storage: cabinet / shelf
+             "a": o.attributes.map { "\($0)" }]
         }
         // Room names: StructureBuilder keeps the order of the rooms it was given.
         let camereOut: [[String: Any]] = s.rooms.enumerated().map { i, r in

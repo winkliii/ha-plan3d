@@ -52,3 +52,16 @@ def test_floor_id():
     assert floor_id("Mansardă") == "mansarda"
     with pytest.raises(PlanError):
         floor_id("  ")
+
+
+def test_diag_kept():
+    from custom_components.plan3d.plan import clean_plan
+
+    plan = sample_plan()
+    plan["diag"] = {
+        "app": "0.2.1",
+        "camere": [{"plase": 12, "clasificate": 12, "geam": 3, "x": float("nan")}],
+    }
+    out = clean_plan(plan)
+    assert out["diag"]["camere"][0]["plase"] == 12
+    assert out["diag"]["camere"][0]["x"] is None
