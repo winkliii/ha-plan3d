@@ -82,7 +82,7 @@ def clean_plan(raw: Any) -> dict[str, Any]:
             else:
                 el["t"] = _nums(item.get("t"), 16, what)
                 el["d"] = _nums(item.get("d"), 3, what)
-            if key == "obiecte":
+            if key in ("obiecte", "recunoscute"):
                 el["c"] = re.sub(r"[^a-zA-Z_]", "", str(item.get("c") or "obiect"))[:30] or "obiect"
                 attrs = item.get("a")
                 if isinstance(attrs, list):
@@ -97,6 +97,9 @@ def clean_plan(raw: Any) -> dict[str, Any]:
             if key == "pereti" and isinstance(item.get("pc"), list) and 3 <= len(item["pc"]) <= 60:
                 # the real outline of the wall in its own x / y (sloped attic walls)
                 el["pc"] = [_nums(p, 2, what) for p in item["pc"]]
+            if key == "recunoscute" and isinstance(item.get("n"), int) and not isinstance(item.get("n"), bool):
+                # how many distinct moments the phone saw it
+                el["n"] = max(0, min(item["n"], 9999))
             if key == "usi" and item.get("deschisa") is True:
                 el["deschisa"] = True
             out.append(el)
@@ -139,7 +142,7 @@ def clean_plan(raw: Any) -> dict[str, Any]:
 _VELUX = re.compile(r"v:-?\d{1,4}:-?1")
 _DOOR_FLAGS = re.compile(r"u:(inv|bal|geam)(,(inv|bal|geam)){0,2}")
 _CORR_KEY = re.compile(
-    r"(pereti|usi|ferestre|deschideri|obiecte|geamuri_acoperis|dulapuri):\d{1,4}"
+    r"(pereti|usi|ferestre|deschideri|obiecte|geamuri_acoperis|dulapuri|recunoscute):\d{1,4}"
 )
 
 
@@ -190,6 +193,7 @@ def clean_corrections(raw: Any, plan: dict[str, Any]) -> dict[str, str]:
             "ferestre": value in ("usa", "gol", "sters"),
             "deschideri": value in ("usa", "fereastra", "sters"),
             "obiecte": _object_value(value),
+            "recunoscute": _object_value(value),
             "geamuri_acoperis": value == "sters",
             "dulapuri": value == "sters",
         }.get(lista, False)

@@ -25,6 +25,8 @@ final class Stare: ObservableObject {
 
     /// One AR session for all rooms of a floor: the rooms stay in the same coordinates.
     private(set) var sesiune = ARSession()
+    /// Apple's image recognition on the camera picture while scanning (monitors, shower, thermostat, railing…).
+    private(set) lazy var recunoastere = Recunoastere(sesiune: sesiune)
 
     static var areLidar: Bool { RoomCaptureSession.isSupported }
 
@@ -35,9 +37,12 @@ final class Stare: ObservableObject {
         }
         if c != cerere {
             camere = []
+            recunoastere.opreste()
             sesiune.pause()
             sesiune = ARSession()
+            recunoastere = Recunoastere(sesiune: sesiune)
         }
+        recunoastere.porneste()
         cerere = c
         Task { await verifica() }
     }
@@ -96,7 +101,7 @@ final class Stare: ObservableObject {
         guard let c = cerere, !camere.isEmpty else { return }
         pas = .trimit
         do {
-            let plan = try await Export.plan(camere)
+            let plan = try await Export.plan(camere, recunoscute: recunoastere.rezultat(), diagAi: recunoastere.diag())
             let corp = try JSONSerialization.data(withJSONObject: ["nume": c.nume, "plan": plan])
             var r = URLRequest(url: c.adresa)
             r.httpMethod = "POST"
@@ -106,6 +111,7 @@ final class Stare: ObservableObject {
             let (date, raspuns) = try await URLSession.shared.data(for: r)
             let cod = (raspuns as? HTTPURLResponse)?.statusCode ?? 0
             if cod == 200 {
+                recunoastere.opreste()
                 sesiune.pause()
                 pas = .trimis(camere.count)
             } else {

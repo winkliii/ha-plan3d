@@ -7,6 +7,8 @@ import SwiftUI
 struct Gasite {
     var geamuri: [[String: Any]] = []   // {"t": 16 numbers, "d": [w, h, 0.05]} — z axis = into the room
     var dulapuri: [[String: Any]] = []
+    /// Stair holes: the steps going down, seen below the floor level ({"c": "golscara", "t", "d"}).
+    var scari: [[String: Any]] = []
     /// What the phone saw, sent with the plan to check the detection on real data.
     var plase = 0, clasificate = 0, fete = 0, feteGeam = 0, feteUsa = 0
 }
@@ -29,7 +31,7 @@ enum Detalii {
     /// Looks at all mesh anchors of the session and returns the clusters found.
     static func analizeaza(_ s: ARSession) -> Gasite {
         guard let anchors = s.currentFrame?.anchors.compactMap({ $0 as? ARMeshAnchor }), !anchors.isEmpty else { return Gasite() }
-        var geam: [Fata] = [], usa: [Fata] = []
+        var geam: [Fata] = [], usa: [Fata] = [], suseste: [Fata] = []
         var diag = Gasite()
         diag.plase = anchors.count
         for a in anchors {
@@ -40,6 +42,15 @@ enum Detalii {
             let m = a.transform
             for f in 0..<g.faces.count {
                 let k = g.clasa(cls, f)
+                // every surface facing up (floor, steps), for the stair hole
+                if k == .floor || k == .none {
+                    let ix = g.indici(f)
+                    let p = ix.map { i -> SIMD3<Float> in
+                        let v = g.varf(i); let w = m * SIMD4<Float>(v.x, v.y, v.z, 1); return SIMD3(w.x, w.y, w.z)
+                    }
+                    let cr = cross(p[1] - p[0], p[2] - p[0]), len = simd_length(cr)
+                    if len > 1e-6, cr.y / len > 0.85 { suseste.append(Fata(c: (p[0] + p[1] + p[2]) / 3, n: cr / len, a: len / 2)) }
+                }
                 guard k == .window || k == .door else { continue }
                 if k == .window { diag.feteGeam += 1 } else { diag.feteUsa += 1 }
                 let ix = g.indici(f)
@@ -60,7 +71,54 @@ enum Detalii {
         var out = diag
         for g in grupuri(geam) where g.a >= 0.12 { if let o = cutie(g.f, minW: 0.3, minH: 0.3) { out.geamuri.append(o) } }
         for g in grupuri(usa) where g.a >= 0.5 { if let o = cutie(g.f, minW: 0.4, minH: 1.0) { out.dulapuri.append(o) } }
+        if let o = golScara(suseste) { out.scari.append(o) }
         return out
+    }
+
+    /// The floor = the height with the most upward surface; steps = upward surfaces 15 cm to 3.5 m below it, joined on
+    /// a 15 cm grid seen from above. The biggest such patch (at least 0.4 m²) is the hole of the stairs going down.
+    private static func golScara(_ f: [Fata]) -> [String: Any]? {
+        guard f.count > 50 else { return nil }
+        var hist: [Int: Float] = [:]
+        for x in f { hist[Int((x.c.y / 0.05).rounded()), default: 0] += x.a }
+        guard let podea = hist.max(by: { $0.value < $1.value }).map({ Float($0.key) * 0.05 }) else { return nil }
+        let trepte = f.filter { $0.c.y < podea - 0.15 && $0.c.y > podea - 3.5 }
+        guard !trepte.isEmpty else { return nil }
+        let pas: Float = 0.15
+        var celule: [SIMD2<Int32>: [Int]] = [:]
+        for (i, x) in trepte.enumerated() {
+            celule[SIMD2(Int32((x.c.x / pas).rounded(.down)), Int32((x.c.z / pas).rounded(.down))), default: []].append(i)
+        }
+        var vazut = Set<SIMD2<Int32>>(), best: [Int] = [], bestA: Float = 0
+        for start in celule.keys where !vazut.contains(start) {
+            var coada = [start], membri: [Int] = []
+            vazut.insert(start)
+            while let k = coada.popLast() {
+                membri += celule[k] ?? []
+                for dx in -1...1 { for dz in -1...1 {
+                    let v = k &+ SIMD2<Int32>(Int32(dx), Int32(dz))
+                    if celule[v] != nil, !vazut.contains(v) { vazut.insert(v); coada.append(v) }
+                } }
+            }
+            let a = membri.reduce(Float(0)) { $0 + trepte[$1].a }
+            if a > bestA { bestA = a; best = membri }
+        }
+        guard bestA >= 0.4 else { return nil }
+        // the rectangle from above: main direction of the patch (the run of the stairs)
+        let pts = best.map { SIMD2<Float>(trepte[$0].c.x, trepte[$0].c.z) }
+        let mid = pts.reduce(SIMD2<Float>(0, 0), +) / Float(pts.count)
+        var sxx: Float = 0, szz: Float = 0, sxz: Float = 0
+        for p in pts { let d = p - mid; sxx += d.x * d.x; szz += d.y * d.y; sxz += d.x * d.y }
+        let ung = 0.5 * atan2(2 * sxz, sxx - szz)
+        let lung = SIMD2<Float>(cos(ung), sin(ung)), lat = SIMD2<Float>(-sin(ung), cos(ung))
+        func marg(_ a: [Float]) -> (Float, Float) { let s = a.sorted(), k = Int(Float(s.count) * 0.03); return (s[k], s[s.count - 1 - k]) }
+        let (l0, l1) = marg(pts.map { dot($0 - mid, lung) }), (w0, w1) = marg(pts.map { dot($0 - mid, lat) })
+        let l = l1 - l0 + 0.1, w = w1 - w0 + 0.1
+        guard w >= 0.6, l >= 0.8, w < 3, l < 5 else { return nil }
+        let c = mid + lung * ((l0 + l1) / 2) + lat * ((w0 + w1) / 2)
+        // x = across the stairs (width), z = along them (length), at floor height + half the railing
+        let t: [Double] = [lat.x, 0, lat.y, 0, 0, 1, 0, 0, lung.x, 0, lung.y, 0, c.x, podea + 0.45, c.y, 1].map(Double.init)
+        return ["c": "golscara", "t": t, "d": [Double(w), 0.9, Double(l)], "q": 1]
     }
 
     /// Connected patches on a 12 cm grid, split by facing direction.

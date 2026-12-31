@@ -3,7 +3,7 @@
 // de o singură folosință (plan3d/cod) și deschide aplicația pe telefon. Merge și cu un fișier GLB / OBJ (config modele: [{nume, url}]).
 // Config: type: custom:plan3d-card, id: casa, titlu, inaltime: 560, taietura: 80, doar_iconite, fara_comutare, puncte: [{e, m, p:[x,y,z], n}].
 // Punctele se pun din card: „✎ Pune entități” → clic pe plan → alegi entitatea → „Salvează” (scrie în configul tabloului).
-const P3_VER = "0.2.7";
+const P3_VER = "0.2.8";
 const P3_COMUTA = ["light", "switch", "input_boolean", "fan"];
 const P3_DOMENII = ["light", "switch", "input_boolean", "fan", "sensor", "binary_sensor", "climate", "cover", "lock", "media_player", "camera", "valve"];
 const P3_ICON = { light: "mdi:lightbulb", switch: "mdi:toggle-switch-variant", input_boolean: "mdi:toggle-switch-variant", fan: "mdi:fan",
@@ -635,7 +635,7 @@ class Plan3dCard extends HTMLElement {
     this._inchideFereastra();
     const FELURI = { radiator: "Calorifer", builtin: "Dulap încorporat în perete", storage: "Dulap / comodă", sink: "Chiuvetă", desk: "Birou",
       monitor: "Monitor", chair: "Scaun", table: "Masă", bed: "Pat", sofa: "Canapea", television: "Televizor", toilet: "WC", bathtub: "Cadă / duș",
-      washerDryer: "Mașină de spălat", basket: "Coș de rufe", refrigerator: "Frigider", stove: "Aragaz", plant: "Plantă", golscara: "Gol scară (coborâre la parter)" };
+      washerDryer: "Mașină de spălat", basket: "Coș de rufe", refrigerator: "Frigider", stove: "Aragaz", plant: "Plantă", golscara: "Gol scară (coborâre la parter)", shower: "Cabină de duș", thermostat: "Termostat", railing: "Balustradă", lamp: "Lampă" };
     const f = document.createElement("div");
     f.className = "ed";
     f.innerHTML = `<b>＋ Ce pun aici?</b><div class="ls">${Object.entries(FELURI).map(([k, t]) => `<div data-k="${k}">• ${this._esc(t)}</div>`).join("")}</div>
@@ -677,10 +677,10 @@ class Plan3dCard extends HTMLElement {
     const steaguri = typeof acum === "string" && acum.startsWith("u:") ? acum.slice(2).split(",")
       : acum === "deschide_invers" ? ["inv"] : acum === "balama_invers" ? ["bal"] : acum === "ambele_invers" ? ["inv", "bal"] : [];
     let fel = "";
-    if (lista === "obiecte") {
+    if ((lista === "obiecte" || lista === "recunoscute")) {
       const i = +el.split(":")[1], c = ((this._planRp.obiecte || [])[i] || {}).c;
       const RO = { storage: "dulap / raft", bed: "pat", table: "masă", chair: "scaun", sofa: "canapea", television: "televizor", toilet: "WC", sink: "chiuvetă",
-        bathtub: "cadă", refrigerator: "frigider", stove: "aragaz", oven: "cuptor", washerDryer: "mașină de spălat", dishwasher: "mașină de vase", stairs: "scări", golscara: "gol scară",
+        bathtub: "cadă", refrigerator: "frigider", stove: "aragaz", oven: "cuptor", washerDryer: "mașină de spălat", dishwasher: "mașină de vase", stairs: "scări", golscara: "gol scară", shower: "cabină de duș", thermostat: "termostat", railing: "balustradă", lamp: "lampă", desk: "birou", builtin: "dulap încorporat",
         fireplace: "șemineu", radiator: "calorifer", basket: "coș de rufe", plant: "plantă", desk: "birou", monitor: "monitor" };
       const pc = typeof cor[el] === "string" ? cor[el].split(";").find(p => p.startsWith("c:")) : null;
       const cc = pc ? pc.slice(2) : c;
@@ -693,7 +693,7 @@ class Plan3dCard extends HTMLElement {
       <div class="ls">${OPT.map(([k, t]) => {
         // la uși: bifele (cu geam, sens, balama) se pot combina — valoarea „u:geam,inv”
         const pus = k.startsWith("f:") ? steaguri.includes(k.slice(2))
-          : lista === "obiecte" && typeof acum === "string" && k !== "sters" ? acum.split(";").includes(k) : acum === k;
+          : (lista === "obiecte" || lista === "recunoscute") && typeof acum === "string" && k !== "sters" ? acum.split(";").includes(k) : acum === k;
         return `<div data-k="${k}" class="${pus ? "on" : ""}">${k.startsWith("f:") ? (pus ? "☑" : "☐") : (pus ? "✔" : "•")} ${this._esc(t)}</div>`;
       }).join("")}
       ${acum ? `<div data-k="">↺ ${String(acum).startsWith("v:") ? "Scoate geamul de acoperiș" : "Cum a fost scanat"}</div>` : ""}</div>
@@ -709,7 +709,7 @@ class Plan3dCard extends HTMLElement {
         k = s.size ? "u:" + ["geam", "inv", "bal"].filter(y => s.has(y)).join(",") : "";
       }
       if (k === "adauga") { this._inchideFereastra(); this._fereastraAdauga(punct); return; }
-      if (lista === "obiecte" && k && k !== "sters") {
+      if ((lista === "obiecte" || lista === "recunoscute") && k && k !== "sters") {
         // părțile mobilei se adună: c:<fel>; m:<x>,<z>; intors
         const parti = new Map(String(acum && acum !== "sters" ? acum : "").split(";").filter(Boolean).map(p => [p === "intors" ? "intors" : p.slice(0, 2), p]));
         if (k === "muta") {

@@ -184,7 +184,35 @@ export function deseneazaPlan(T, plan, opt = {}) {
   };
   // biroul: Apple îl dă drept „dulap” jos; dulap de 60–90 cm, lat, cu scaun lângă → birou.
   // scaunul băgat în masă / birou: scos în fața ei, cât să stea lipit de margine
-  const obiecte = (plan.obiecte || []).map(o => ({ ...o, t: o.t && o.t.slice() }));
+  let obiecte = (plan.obiecte || []).map(o => ({ ...o, t: o.t && o.t.slice() }));
+  // ce a recunoscut telefonul din imagine (Apple Vision): îmbină cu ce a dat RoomPlan
+  {
+    const dist = (a, b) => Math.hypot(a.t[12] - b.t[12], a.t[14] - b.t[14]);
+    const rp = obiecte.filter(o => !o.ai && !o.nou && o.t);
+    const scoase = new Set();
+    for (const a of obiecte.filter(o => o.ai && o.t)) {
+      if (a.felAles) continue;
+      if (a.c === "desk") {
+        // biroul recunoscut peste un „dulap” jos al lui RoomPlan: dulapul devine birou
+        const s = rp.find(o => o.c === "storage" && o.d[1] > 0.55 && o.d[1] < 0.95 && dist(o, a) < Math.max(o.d[0], o.d[2]) / 2 + 0.6);
+        const tabel = rp.find(o => ["table", "desk"].includes(o.c) && dist(o, a) < Math.max(o.d[0], o.d[2]) / 2 + 0.5);
+        if (s && !s.felAles) { s.c = "desk"; s.felAles = true; }
+        if (s || tabel) scoase.add(a);
+      }
+      if (a.c === "builtin" && rp.some(o => o.c === "storage" && o.d[1] > 1.4 && dist(o, a) < Math.max(o.d[0], o.d[2]) / 2 + 0.6)) scoase.add(a);
+      if (a.c === "stairs" && obiecte.some(o => o.c === "golscara" && dist(o, a) < 2)) scoase.add(a);
+      if (a.c === "plant" && rp.some(o => dist(o, a) < 0.3)) scoase.add(a);
+      if (a.c === "monitor") {
+        // pe biroul / masa de sub el
+        const sub = obiecte.find(o => !o.ai && ["desk", "table", "storage"].includes(o.c) && o.t && (() => {
+          const q = new T.Vector3(a.t[12], a.t[13], a.t[14]).applyMatrix4(mat4(o.t).invert());
+          return Math.abs(q.x) < o.d[0] / 2 + 0.1 && Math.abs(q.z) < o.d[2] / 2 + 0.1;
+        })());
+        if (sub) a.t[13] = sub.t[13] + sub.d[1] / 2 + a.d[1] / 2;
+      }
+    }
+    obiecte = obiecte.filter(o => !scoase.has(o));
+  }
   const centru = o => new T.Vector3(o.t[12], o.t[13], o.t[14]);
   const scaune = obiecte.filter(o => o.c === "chair" && o.t);
   for (const o of obiecte) {
@@ -582,6 +610,36 @@ function mobila(T, M, cat, d, fata, a = []) {
       piesa(T, g, new T.CylinderGeometry(r * 0.9, r * 0.9, 0.01, 24), M("#b49f74"), 0, jos + 0.005, 0);
       break;
     }
+    case "shower": {
+      // cabina de duș: cădiță jos, pereți de sticlă pe cele două laturi libere, pară sus
+      piesa(T, g, R(w, 0.12, l, 0.02), M(C.alb, { roughness: 0.3 }), 0, jos + 0.06, 0);
+      const st = M(C.sticla, { transparent: true, opacity: 0.35, roughness: 0.05, side: T.DoubleSide });
+      piesa(T, g, new T.BoxGeometry(w, h - 0.12, 0.01), st, 0, jos + 0.12 + (h - 0.12) / 2, Z(l / 2));
+      piesa(T, g, new T.BoxGeometry(0.01, h - 0.12, l), st, w / 2, jos + 0.12 + (h - 0.12) / 2, 0);
+      const crom = M("#c9ced4", { metalness: 0.8, roughness: 0.2 });
+      piesa(T, g, new T.BoxGeometry(0.02, h * 0.45, 0.02), crom, -w / 2 + 0.05, jos + h * 0.7, spate + Z(0.04));
+      piesa(T, g, new T.CylinderGeometry(0.1, 0.1, 0.015, 20), crom, -w / 2 + 0.15, jos + h - 0.05, spate + Z(0.15));
+      break;
+    }
+    case "thermostat": {
+      piesa(T, g, R(w, h, Math.max(l, 0.02), 0.01), M(C.alb, { roughness: 0.4 }), 0, 0, 0);
+      piesa(T, g, new T.BoxGeometry(w * 0.6, h * 0.35, 0.003), M(C.ecran, { emissive: "#24486b" }), 0, h * 0.1, (Math.max(l, 0.02) / 2 + 0.002) * fata);
+      break;
+    }
+    case "railing": {
+      const bal = M("#8b9097", { metalness: 0.5, roughness: 0.4 });
+      piesa(T, g, new T.BoxGeometry(w, 0.04, 0.05), bal, 0, jos + h - 0.02, 0);
+      const n = Math.max(2, Math.round(w / 0.12));
+      for (let i = 0; i <= n; i++) piesa(T, g, new T.BoxGeometry(0.02, h - 0.04, 0.02), bal, -w / 2 + (w / n) * i, jos + (h - 0.04) / 2, 0);
+      break;
+    }
+    case "lamp": {
+      const r = Math.min(w, l) / 2;
+      piesa(T, g, new T.CylinderGeometry(r * 0.6, r * 0.7, 0.03, 20), M(C.negru), 0, jos + 0.015, 0);
+      piesa(T, g, new T.CylinderGeometry(0.012, 0.012, h * 0.8, 8), M(C.negru), 0, jos + h * 0.4, 0);
+      piesa(T, g, new T.CylinderGeometry(r * 0.5, r, h * 0.2, 20, 1, true), M("#efe6d2", { side: T.DoubleSide, emissive: "#3a3020" }), 0, jos + h * 0.9, 0);
+      break;
+    }
     case "plant": {
       piesa(T, g, new T.CylinderGeometry(Math.min(w, l) * 0.3, Math.min(w, l) * 0.22, h * 0.3, 16), M("#9a6a45"), 0, jos + h * 0.15, 0);
       piesa(T, g, new T.SphereGeometry(Math.min(w, l) * 0.45, 14, 10), M("#5f8f4e", { roughness: 1 }), 0, jos + h * 0.65, 0);
@@ -710,7 +768,7 @@ export function regleazaPlanul(plan) {
 
 // --- corecturile puse din card: plan.corectii = { "pereti:15": "grinda", "deschideri:1": "usa", "obiecte:3": "sters", … } ---
 // Cheile sunt indicii din planul trimis de telefon (o scanare nouă le golește). Fiecare element primește el = cheia lui.
-const LISTE_EL = ["pereti", "usi", "ferestre", "deschideri", "obiecte", "geamuri_acoperis", "dulapuri"];
+const LISTE_EL = ["pereti", "usi", "ferestre", "deschideri", "obiecte", "geamuri_acoperis", "dulapuri", "recunoscute"];
 export function aplicaCorectiile(plan) {
   const P = Object.assign({}, plan || {});
   const cor = (plan && plan.corectii) || {};
@@ -733,7 +791,8 @@ export function aplicaCorectiile(plan) {
       const f = c.slice(2).split(",");
       x.inv = f.includes("inv"); x.bal = f.includes("bal"); x.geam = f.includes("geam") || undefined;
     }
-    if (k === "obiecte" && typeof c === "string") {
+    if (k === "recunoscute") x.ai = true;
+    if ((k === "obiecte" || k === "recunoscute") && typeof c === "string") {
       // părți despărțite cu „;”: c:<fel>, m:<x>,<z> (mutat, cm), intors
       for (const p of c.split(";")) {
         if (p.startsWith("c:")) { x.c = p.slice(2); x.felAles = true; }
@@ -742,6 +801,7 @@ export function aplicaCorectiile(plan) {
       }
       P.obiecte.push(x); continue;
     }
+    if (k === "recunoscute") { P.obiecte.push(x); continue; }
     if (unde[c] && k !== "obiecte") {
       if (c === "usa" && k !== "usi" && x.t && x.d) {
         // geam / gol făcut ușă: pornește de la podea
@@ -769,7 +829,7 @@ export const MARIMI_NOI = {
   radiator: [1.0, 0.6, 0.1], sink: [0.6, 0.85, 0.45], desk: [1.4, 0.75, 0.7], monitor: [0.6, 0.45, 0.2], storage: [1.0, 2.0, 0.6],
   builtin: [1.2, 2.4, 0.6], chair: [0.5, 0.9, 0.5], bed: [1.6, 0.5, 2.0], table: [1.2, 0.75, 0.8], toilet: [0.4, 0.8, 0.65],
   basket: [0.45, 0.6, 0.35], plant: [0.4, 1.0, 0.4], television: [1.2, 0.7, 0.1], washerDryer: [0.6, 0.85, 0.6], sofa: [2.0, 0.85, 0.9],
-  golscara: [1.0, 0.9, 2.6], bathtub: [1.7, 0.55, 0.75], refrigerator: [0.6, 1.8, 0.65], stove: [0.6, 0.85, 0.6],
+  golscara: [1.0, 0.9, 2.6], shower: [0.9, 2.0, 0.9], thermostat: [0.09, 0.09, 0.03], railing: [1.5, 0.95, 0.05], lamp: [0.35, 1.5, 0.35], bathtub: [1.7, 0.55, 0.75], refrigerator: [0.6, 1.8, 0.65], stove: [0.6, 0.85, 0.6],
 };
 // rotire în jurul lui y cu unghiul u + mutare, ca listă de 16 numere (ordinea coloanelor, ca la RoomPlan)
 function Matrix4Simplu(u, x, y, z) {

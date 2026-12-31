@@ -4,7 +4,7 @@ import simd
 
 /// CapturedStructure → the small JSON the Home Assistant integration keeps (format v1).
 enum Export {
-    static func plan(_ camere: [CameraScanata]) async throws -> [String: Any] {
+    static func plan(_ camere: [CameraScanata], recunoscute: [[String: Any]] = [], diagAi: [String: Any] = [:]) async throws -> [String: Any] {
         let builder = StructureBuilder(options: [.beautifyObjects])
         let s = try await builder.capturedStructure(from: camere.map(\.camera))
 
@@ -99,14 +99,32 @@ enum Export {
             if dulapuri.contains(where: { aproape(poz($0), p, 0.4) }) { continue }
             dulapuri.append(d)
         }
+        // what the image recognition found, plus the stair holes from LiDAR: floor things stand on the floor; a monitor
+        // where RoomPlan already has a TV, or stairs where RoomPlan has stairs, are the same thing
+        let tv = s.objects.filter { $0.category == .television }.map { $0.transform.columns.3 }
+        let scariRP = s.objects.filter { $0.category == .stairs }.map { $0.transform.columns.3 }
+        var rec: [[String: Any]] = []
+        for var o in recunoscute + camere.flatMap(\.gasite.scari) {
+            guard var t = o["t"] as? [Double], let dd = o["d"] as? [Double], let fel = o["c"] as? String else { continue }
+            let p = SIMD3<Float>(Float(t[12]), Float(t[13]), Float(t[14]))
+            if fel == "monitor", tv.contains(where: { aproape(SIMD3($0.x, $0.y, $0.z), p, 0.45) }) { continue }
+            if fel == "stairs" || fel == "golscara", scariRP.contains(where: { aproape(SIMD3($0.x, $0.y, $0.z), p, 1.0) }) { continue }
+            if ["desk", "builtin", "shower", "stairs", "plant", "lamp"].contains(fel) { t[13] = Double(podea) + dd[1] / 2 }
+            if fel == "railing" { t[13] = max(t[13], Double(podea) + dd[1] / 2) }
+            o["t"] = t
+            if rec.contains(where: { ($0["c"] as? String) == fel && aproape(poz($0), poz(o), fel == "golscara" ? 1.0 : 0.4) }) { continue }
+            rec.append(o)
+        }
         return [
             "v": 1,
+            "recunoscute": rec,
             "geamuri_acoperis": geamuri,
             "diag": [
                 "app": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
                 "camere": camere.map { ["plase": $0.gasite.plase, "clasificate": $0.gasite.clasificate, "fete": $0.gasite.fete,
                                         "geam": $0.gasite.feteGeam, "usa": $0.gasite.feteUsa,
-                                        "g": $0.gasite.geamuri.count, "d": $0.gasite.dulapuri.count] },
+                                        "g": $0.gasite.geamuri.count, "d": $0.gasite.dulapuri.count, "s": $0.gasite.scari.count] },
+                "ai": diagAi,
             ],
             "dulapuri": dulapuri,
             "pereti": s.walls.map(suprafata),

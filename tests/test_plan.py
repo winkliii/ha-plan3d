@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from custom_components.plan3d.plan import PlanError, clean_plan, floor_id
+from custom_components.plan3d.plan import PlanError, clean_corrections, clean_plan, floor_id
 
 from .conftest import sample_plan
 
@@ -65,3 +65,20 @@ def test_diag_kept():
     out = clean_plan(plan)
     assert out["diag"]["camere"][0]["plase"] == 12
     assert out["diag"]["camere"][0]["x"] is None
+
+
+def test_recognised_kept() -> None:
+    raw = {
+        "v": 1,
+        "pereti": [{"t": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], "d": [3, 2.5, 0.2]}],
+        "recunoscute": [
+            {"c": "thermostat", "t": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0.3, 0.1, 1], "d": [0.09, 0.09, 0.03], "q": 1, "n": 5},
+            {"c": "<b>", "t": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], "d": [1, 1, 1], "n": True},
+        ],
+    }
+    plan = clean_plan(raw)
+    assert plan["recunoscute"][0]["c"] == "thermostat"
+    assert plan["recunoscute"][0]["n"] == 5
+    assert plan["recunoscute"][1]["c"] == "b"
+    assert "n" not in plan["recunoscute"][1]
+    assert clean_corrections({"recunoscute:0": "sters", "recunoscute:1": "c:radiator"}, plan)
