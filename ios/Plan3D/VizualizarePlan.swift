@@ -127,8 +127,8 @@ struct EcranPlan: View {
                                 pregatesc = true
                                 punte.exporta(titlu) { u in
                                     pregatesc = false
-                                    model = u ?? usdz   // dacă desenul nu se poate exporta, rămâne modelul lui Apple
-                                    ar = true
+                                    // dacă desenul nu se poate exporta, rămâne modelul lui Apple
+                                    ArataModel.deschide(u ?? usdz)
                                 }
                             } label: { Label("AR și trimitere", systemImage: "arkit") }
                             .disabled(pregatesc)
@@ -136,7 +136,7 @@ struct EcranPlan: View {
                     }
                 }
                 .overlay { if pregatesc { ProgressView("Se pregătește modelul 3D…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
-                .sheet(isPresented: $ar) { if let m = model ?? usdz { Vizualizare(url: m).ignoresSafeArea() } }
+
         }
     }
 }

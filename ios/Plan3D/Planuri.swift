@@ -67,6 +67,24 @@ enum Planuri {
 }
 
 /// Apple's 3D / AR viewer (QuickLook), with the share button (AirDrop, Mail, Files…).
+/// Apple's AR / object viewer, opened straight on top of everything (full screen), so its own ✕ closes it.
+/// Wrapped in a SwiftUI sheet, the ✕ had nothing to dismiss and the viewer stayed open.
+enum ArataModel {
+    private static var sursa: Vizualizare.Sursa?
+
+    static func deschide(_ url: URL) {
+        guard let scena = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive })
+                ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              var sus = scena.keyWindow?.rootViewController ?? scena.windows.first?.rootViewController else { return }
+        while let p = sus.presentedViewController { sus = p }
+        let s = Vizualizare.Sursa(url); sursa = s
+        let q = QLPreviewController()
+        q.dataSource = s
+        q.modalPresentationStyle = .fullScreen
+        sus.present(q, animated: true)
+    }
+}
+
 struct Vizualizare: UIViewControllerRepresentable {
     let url: URL
 
@@ -105,7 +123,7 @@ struct EcranPlanuri: View {
                         refac = true
                         desen = await Planuri.refaDesen(p)
                         refac = false
-                        deschis = p
+                        if desen != nil { deschis = p } else { ArataModel.deschide(p.url) }
                     }
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
