@@ -31,8 +31,28 @@ export function deseneazaPlan(T, plan, opt = {}) {
   const taieY = opt.taie == null ? Infinity : yPodea + opt.taie;
 
   const parchet = texturaParchet(T);
+  // golul scării spre parter: tăiat din podea, ca treptele să se vadă prin el (scara plată de la Apple sau gaura găsită)
+  const golMasurat = (plan.obiecte || []).filter(o => o.c === "golscara" && o.t);
+  const langaGol = o => golMasurat.some(g => Math.hypot(g.t[12] - o.t[12], g.t[14] - o.t[14]) < 2);
+  const goluriPodea = (plan.obiecte || []).filter(o => o.t && o.d && (o.c === "golscara" || (o.c === "stairs" && !o.felAles && o.d[1] < 0.25 && !langaGol(o))))
+    .map(o => {
+      const t = o.t, hw = Math.max(o.d[0], 0.8) / 2, hl = Math.max(o.d[2], 0.8) / 2;
+      const ux = [t[0], t[2]], uz = [t[8], t[10]], nx = Math.hypot(...ux) || 1, nz = Math.hypot(...uz) || 1;
+      const c = (a, b) => new T.Vector2(t[12] + (ux[0] / nx) * a + (uz[0] / nz) * b, -(t[14] + (ux[1] / nx) * a + (uz[1] / nz) * b));
+      return { c: [t[12], -t[14]], pts: [c(-hw, -hl), c(hw, -hl), c(hw, hl), c(-hw, hl)] };
+    });
+  const inPoligon = (pt, poli) => {
+    let in_ = false;
+    for (let i = 0, j = poli.length - 1; i < poli.length; j = i++) {
+      const [xi, yi] = poli[i], [xj, yj] = poli[j];
+      if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) in_ = !in_;
+    }
+    return in_;
+  };
   for (const p of pod) {
     const sh = new T.Shape(p.pc.map(v => new T.Vector2(v[0], -v[2])));
+    const poli = p.pc.map(v => [v[0], -v[2]]);
+    for (const g of goluriPodea) if (inPoligon(g.c, poli)) sh.holes.push(new T.Shape(g.pts));
     const geo = new T.ExtrudeGeometry(sh, { depth: 0.12, bevelEnabled: false });
     const me = new T.Mesh(geo, [M("#ffffff", { map: parchet, roughness: 0.6 }), M(C.podeaMargine)]);
     me.rotation.x = -Math.PI / 2;
@@ -195,8 +215,16 @@ export function deseneazaPlan(T, plan, opt = {}) {
   let obiecte = (plan.obiecte || []).map(o => ({ ...o, t: o.t && o.t.slice() }));
   // scara văzută de Apple doar ca o placă plată la nivelul podelei = capătul de sus al scării (golul spre parter);
   // desenată ca gol în podea cu balustradă, la locul și pe direcția măsurate de Apple
+  // golul măsurat din LiDAR are mărimea reală: placa Apple de lângă el e doar prima treaptă → se scoate
+  obiecte = obiecte.filter(o => !(o.c === "stairs" && !o.felAles && o.d && o.d[1] < 0.25 && o.t &&
+    obiecte.some(g => g.c === "golscara" && g.t && Math.hypot(g.t[12] - o.t[12], g.t[14] - o.t[14]) < 2)));
   for (const o of obiecte) if (o.c === "stairs" && !o.felAles && o.d && o.d[1] < 0.25) {
+    // placa avea 1 cm grosime cu centrul la podea; golul are 0,9 m (balustrada) cu baza la podea
+    if (o.t) o.t[13] += 0.45 - o.d[1] / 2;
     o.c = "golscara"; o.d = [Math.max(o.d[0], 0.8), 0.9, Math.max(o.d[2], 0.8)];
+    // Apple dă uneori scara „cu capul în jos” (axa verticală spre podea): treptele care coboară ieșeau în sus.
+    // Întoarsă 180° în jurul axei ei X: verticala în sus, direcția de coborâre păstrată pe aceeași linie.
+    if (o.t && o.t[5] < 0) for (const i of [4, 5, 6, 8, 9, 10]) o.t[i] = -o.t[i];
   }
   // „masa” îngustă (≤ 0,7 m) de lângă golul scării = balustrada scării văzută de Apple ca masă (hol etaj, 31.12)
   for (const o of obiecte) if (o.c === "table" && !o.felAles && o.d && o.d[2] <= 0.7 && o.t &&
@@ -305,7 +333,7 @@ export function deseneazaPlan(T, plan, opt = {}) {
       return laPerete(nz) <= laPerete(pz) ? 1 : -1;
     })();
     if (m.elements[13] - d[1] / 2 > taieY - 0.05) continue; // tot deasupra tăieturii
-    const g = mobila(T, M, o.c, d, o.intors ? -fata : fata, o.a || []);
+    const g = mobila(T, M, o.c, d, o.intors ? -fata : fata, o.a || [], o);
     g.matrixAutoUpdate = false; g.matrix.copy(m);
     continut.add(eticheta(umbre(g), o.el));
   }
@@ -458,7 +486,7 @@ function usa(T, rad, M, loc, w, y0, y1, gros, deschisa, S, bal, geam, foaie) {
 
 // Mobila: în coordonatele obiectului (centrul cutiei la 0, dimensiunile d = [lățime x, înălțime y, adâncime z]);
 // fata = +1 dacă partea din față e spre +z (spatele lipit de perete la -z), -1 invers.
-function mobila(T, M, cat, d, fata, a = []) {
+function mobila(T, M, cat, d, fata, a = [], o = {}) {
   const are = x => a.some(v => String(v).toLowerCase().includes(x.toLowerCase()));
   if (cat === "builtin") cat = "storage"; // dulap încorporat în perete
   const g = new T.Group();
@@ -606,18 +634,32 @@ function mobila(T, M, cat, d, fata, a = []) {
       break;
     }
     case "golscara": {
-      // gol în podea pentru scara spre parter: trepte care coboară (se văd prin gol) și balustradă cu multe stinghii
-      // (înainte: placă neagră + o bară la 0,9 m pe 4 picioare → arăta ca o masă neagră)
-      piesa(T, g, new T.BoxGeometry(w + 0.06, 0.02, l + 0.06), M("#3a3d42"), 0, jos + 0.01, 0);
-      const nT = 8;
+      // golul din podea (tăiat din parchet), cu pereții golului închiși la culoare, trepte care coboară spre parter
+      // și balustradă cu stinghii pe latura lungă
+      // adâncimea rămâne în grosimea podelei desenate (12 cm): altfel golul ieșea pe sub casă ca un stâlp.
+      // Treptele se întunecă spre capătul de jos: așa se vede că scara coboară.
+      const ad = 0.11, perete = M("#4a4e55", { roughness: 0.9, side: T.DoubleSide });
+      for (const [px, pz, gw, gl] of [[-w / 2, 0, 0.02, l], [w / 2, 0, 0.02, l], [0, -l / 2, w, 0.02], [0, l / 2, w, 0.02]])
+        piesa(T, g, new T.BoxGeometry(gw, ad, gl), perete, px, jos - ad / 2, Z(pz));
+      const nT = 9;
       for (let i = 0; i < nT; i++) {
-        const y = jos - 0.04 - i * 0.17;
-        piesa(T, g, new T.BoxGeometry(w * 0.94, 0.04, l / nT), M(i % 2 ? "#bfb6a6" : "#cdc4b5"), 0, y, Z(-l / 2 + (l / nT) * (i + 0.5)));
+        const k = i / (nT - 1), cul = new T.Color("#d8cfc1").lerp(new T.Color("#2a2c30"), k * 0.85);
+        piesa(T, g, new T.BoxGeometry(w * 0.96, 0.01, l / nT - 0.012), M("#" + cul.getHexString()),
+          0, jos - 0.02 - k * 0.08, Z(-l / 2 + (l / nT) * (i + 0.5)));
       }
+      // balustrada pe marginile unde a văzut-o LiDAR-ul (bal: 0 = −x, 1 = +x, 2 = −z, 3 = +z); fără măsură, pe latura lungă
       const bal = M("#8b9097", { metalness: 0.5, roughness: 0.4 });
-      piesa(T, g, new T.BoxGeometry(0.05, 0.05, l), bal, -w / 2, jos + 0.95, 0);
-      const nS = Math.max(6, Math.round(l / 0.12));
-      for (let k = 0; k <= nS; k++) piesa(T, g, new T.BoxGeometry(0.018, 0.95, 0.018), bal, -w / 2, jos + 0.475, -l / 2 + l * k / nS);
+      const margini = Array.isArray(o.bal) && o.bal.length ? o.bal : [0];
+      for (const mI of margini) {
+        const peX = mI < 2, sg = mI % 2 ? 1 : -1, lung = peX ? l : w;
+        const cx = peX ? sg * w / 2 : 0, cz = peX ? 0 : sg * l / 2;
+        piesa(T, g, new T.BoxGeometry(peX ? 0.05 : lung, 0.05, peX ? lung : 0.05), bal, cx, jos + 0.95, Z(cz));
+        const nS = Math.max(4, Math.round(lung / 0.12));
+        for (let k = 0; k <= nS; k++) {
+          const u = -lung / 2 + lung * k / nS;
+          piesa(T, g, new T.BoxGeometry(0.018, 0.95, 0.018), bal, peX ? cx : u, jos + 0.475, Z(peX ? u : cz));
+        }
+      }
       break;
     }
     case "stairs": {
@@ -827,7 +869,11 @@ export function aplicaCorectiile(plan) {
   // până la aplicația 0.3.1, ce găsea telefonul (LiDAR, recunoaștere) venea în alte coordonate decât planul → nu se desenează
   // „Doar scanarea Apple” (butonul din card): fără nimic adăugat de recunoaștere / LiDAR
   const aliniat = !!(P.diag && Array.isArray(P.diag.aliniere)) && !P.__doarApple;
-  for (const k of LISTE_EL) toate[k] = (!aliniat && ["recunoscute", "geamuri_acoperis", "dulapuri"].includes(k) ? [] : (P[k] || [])).map((x, i) => Object.assign({}, x, { el: k + ":" + i }));
+  // golul scării măsurat din plasa LiDAR (geometrie, nu recunoaștere pe imagine) rămâne și în „doar Apple”
+  const aliniatGeo = !!(P.diag && Array.isArray(P.diag.aliniere));
+  for (const k of LISTE_EL) toate[k] = (!aliniat && ["recunoscute", "geamuri_acoperis", "dulapuri"].includes(k)
+    ? (k === "recunoscute" && aliniatGeo ? (P[k] || []).map((x, i) => [x, i]).filter(([x]) => x.c === "golscara") : [])
+    : (P[k] || []).map((x, i) => [x, i])).map(([x, i]) => Object.assign({}, x, { el: k + ":" + i }));
   const unde = { usa: "usi", fereastra: "ferestre", gol: "deschideri" };
   const jos = Math.min(...(P.pereti || []).filter(w => w.t && w.d).map(w => w.t[13] - w.d[1] / 2), 0);
   for (const k of LISTE_EL) P[k] = [];

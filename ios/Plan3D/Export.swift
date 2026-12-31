@@ -160,7 +160,8 @@ enum Export {
             guard var t = o["t"] as? [Double], let dd = o["d"] as? [Double], let fel = o["c"] as? String else { continue }
             let p = SIMD3<Float>(Float(t[12]), Float(t[13]), Float(t[14]))
             if fel == "monitor", tv.contains(where: { aproape(SIMD3($0.x, $0.y, $0.z), p, 0.45) }) { continue }
-            if fel == "stairs" || fel == "golscara", scariRP.contains(where: { aproape(SIMD3($0.x, $0.y, $0.z), p, 1.0) }) { continue }
+            // the opening measured from the LiDAR mesh stays (it has the real size); Apple's stairs then is only its top step
+            if fel == "stairs", scariRP.contains(where: { aproape(SIMD3($0.x, $0.y, $0.z), p, 1.0) }) { continue }
             if ["desk", "builtin", "shower", "stairs", "plant", "lamp"].contains(fel) { t[13] = Double(podea) + dd[1] / 2 }
             if fel == "railing" { t[13] = max(t[13], Double(podea) + dd[1] / 2) }
             o["t"] = t

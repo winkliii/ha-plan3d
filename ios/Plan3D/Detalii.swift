@@ -33,7 +33,7 @@ enum Detalii {
     /// Looks at all mesh anchors of the session and returns the clusters found.
     static func analizeaza(_ s: ARSession) -> Gasite {
         guard let anchors = s.currentFrame?.anchors.compactMap({ $0 as? ARMeshAnchor }), !anchors.isEmpty else { return Gasite() }
-        var geam: [Fata] = [], usa: [Fata] = [], suseste: [Fata] = []
+        var geam: [Fata] = [], usa: [Fata] = [], suseste: [Fata] = [], drepte: [Fata] = []
         var diag = Gasite()
         diag.plase = anchors.count
         for a in anchors {
@@ -52,6 +52,8 @@ enum Detalii {
                     }
                     let cr = cross(p[1] - p[0], p[2] - p[0]), len = simd_length(cr)
                     if len > 1e-6, cr.y / len > 0.85 { suseste.append(Fata(c: (p[0] + p[1] + p[2]) / 3, n: cr / len, a: len / 2)) }
+                    // upright, unclassified surfaces (railing, balusters) for the railing around the stair hole
+                    else if k == .none, len > 1e-6, abs(cr.y / len) < 0.35 { drepte.append(Fata(c: (p[0] + p[1] + p[2]) / 3, n: cr / len, a: len / 2)) }
                 }
                 guard k == .window || k == .door else { continue }
                 if k == .window { diag.feteGeam += 1 } else { diag.feteUsa += 1 }
@@ -73,7 +75,7 @@ enum Detalii {
         var out = diag
         for g in grupuri(geam) where g.a >= 0.12 { if let o = cutie(g.f, minW: 0.3, minH: 0.3) { out.geamuri.append(o) } }
         for g in grupuri(usa) where g.a >= 0.5 { if let o = cutie(g.f, minW: 0.4, minH: 1.0) { out.dulapuri.append(o) } }
-        if let o = golScara(suseste) { out.scari.append(o) }
+        if let o = golScara(suseste, drepte) { out.scari.append(o) }
         for g in grupuri(usa) where g.a >= 0.3 {
             if let o = cutie(g.f, minW: 0.35, minH: 1.3), let d = o["d"] as? [Double], d[0] <= 1.3 { out.foi.append(o) }
         }
@@ -82,7 +84,7 @@ enum Detalii {
 
     /// The floor = the height with the most upward surface; steps = upward surfaces 15 cm to 3.5 m below it, joined on
     /// a 15 cm grid seen from above. The biggest such patch (at least 0.4 m²) is the hole of the stairs going down.
-    private static func golScara(_ f: [Fata]) -> [String: Any]? {
+    private static func golScara(_ f: [Fata], _ drepte: [Fata] = []) -> [String: Any]? {
         guard f.count > 50 else { return nil }
         var hist: [Int: Float] = [:]
         for x in f { hist[Int((x.c.y / 0.05).rounded()), default: 0] += x.a }
@@ -109,8 +111,28 @@ enum Detalii {
             if a > bestA { bestA = a; best = membri }
         }
         guard bestA >= 0.4 else { return nil }
+        // the opening itself: from the steps seen below, grow over the floor cells with no floor surface,
+        // up to the floor around it (the steps alone gave a too small piece: 0.6 × 1.2 m on 31.12)
+        var pts = best.map { SIMD2<Float>(trepte[$0].c.x, trepte[$0].c.z) }
+        let g: Float = 0.1
+        let cel = { (p: SIMD2<Float>) in SIMD2<Int32>(Int32((p.x / g).rounded(.down)), Int32((p.y / g).rounded(.down))) }
+        let plin = Set(f.filter { abs($0.c.y - podea) < 0.06 }.map { cel(SIMD2($0.c.x, $0.c.z)) })
+        let mijloc = pts.reduce(SIMD2<Float>(0, 0), +) / Float(pts.count)
+        var gol = Set(pts.map(cel)).subtracting(plin), coadaG = Array(gol), depasit = false
+        while let k = coadaG.popLast(), !depasit {
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let v = k &+ SIMD2<Int32>(Int32(dx), Int32(dz))
+                guard !gol.contains(v), !plin.contains(v) else { continue }
+                let c = SIMD2<Float>((Float(v.x) + 0.5) * g, (Float(v.y) + 0.5) * g)
+                if simd_distance(c, mijloc) > 2.6 { continue }
+                gol.insert(v); coadaG.append(v)
+                if gol.count > 900 { depasit = true; break }   // no floor around it (not scanned): keep the steps only
+            }
+        }
+        if !depasit && gol.count >= 10 {
+            pts += gol.map { SIMD2<Float>((Float($0.x) + 0.5) * g, (Float($0.y) + 0.5) * g) }
+        }
         // the rectangle from above: main direction of the patch (the run of the stairs)
-        let pts = best.map { SIMD2<Float>(trepte[$0].c.x, trepte[$0].c.z) }
         let mid = pts.reduce(SIMD2<Float>(0, 0), +) / Float(pts.count)
         var sxx: Float = 0, szz: Float = 0, sxz: Float = 0
         for p in pts { let d = p - mid; sxx += d.x * d.x; szz += d.y * d.y; sxz += d.x * d.y }
@@ -119,11 +141,27 @@ enum Detalii {
         func marg(_ a: [Float]) -> (Float, Float) { let s = a.sorted(), k = Int(Float(s.count) * 0.03); return (s[k], s[s.count - 1 - k]) }
         let (l0, l1) = marg(pts.map { dot($0 - mid, lung) }), (w0, w1) = marg(pts.map { dot($0 - mid, lat) })
         let l = l1 - l0 + 0.1, w = w1 - w0 + 0.1
-        guard w >= 0.6, l >= 0.8, w < 3, l < 5 else { return nil }
+        guard w >= 0.6, l >= 0.8, w < 3.2, l < 5.5 else { return nil }
         let c = mid + lung * ((l0 + l1) / 2) + lat * ((w0 + w1) / 2)
         // x = across the stairs (width), z = along them (length), at floor height + half the railing
         let t: [Double] = [lat.x, 0, lat.y, 0, 0, 1, 0, 0, lung.x, 0, lung.y, 0, c.x, podea + 0.45, c.y, 1].map(Double.init)
-        return ["c": "golscara", "t": t, "d": [Double(w), 0.9, Double(l)], "q": 1]
+        // railing: on each edge of the opening (−x, +x, −z, +z), how much of its length has upright surfaces
+        // 10 cm … 1.15 m above the floor within 25 cm of the edge; covered over 35 % = railing on that edge
+        var bal: [Int] = []
+        let joase = drepte.filter { $0.c.y > podea + 0.1 && $0.c.y < podea + 1.15 }
+        for (i, (ax, semn)) in [(lat, Float(-1)), (lat, Float(1)), (lung, Float(-1)), (lung, Float(1))].enumerated() {
+            let lungMargine = ax == lat ? l : w, alt = ax == lat ? lung : lat, dist = (ax == lat ? w : l) / 2
+            var benzi = Set<Int>()
+            for x in joase {
+                let d = SIMD2(x.c.x, x.c.z) - c
+                guard abs(dot(d, ax) - semn * dist) < 0.25 else { continue }
+                let u = dot(d, alt)
+                guard abs(u) < lungMargine / 2 else { continue }
+                benzi.insert(Int(((u + lungMargine / 2) / 0.1).rounded(.down)))
+            }
+            if Float(benzi.count) * 0.1 > 0.35 * lungMargine { bal.append(i) }
+        }
+        return ["c": "golscara", "t": t, "d": [Double(w), 0.9, Double(l)], "q": 1, "bal": bal]
     }
 
     /// Connected patches on a 12 cm grid, split by facing direction.

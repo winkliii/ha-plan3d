@@ -82,3 +82,13 @@ def test_recognised_kept() -> None:
     assert plan["recunoscute"][1]["c"] == "b"
     assert "n" not in plan["recunoscute"][1]
     assert clean_corrections({"recunoscute:0": "sters", "recunoscute:1": "c:radiator"}, plan)
+
+
+def test_stair_opening_railing_kept():
+    """The railing edges of a measured stair opening survive cleaning; bad values are dropped."""
+    from custom_components.plan3d.plan import clean_plan
+
+    t = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    p = clean_plan({"v": 1, "pereti": [{"t": t, "d": [3, 2.5, 0.1]}],
+                    "recunoscute": [{"c": "golscara", "t": t, "d": [1, 0.9, 2.4], "bal": [0, 2, 7, "x", 2]}]})
+    assert p["recunoscute"][0]["bal"] == [0, 2]
