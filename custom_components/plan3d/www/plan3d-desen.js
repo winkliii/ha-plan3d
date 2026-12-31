@@ -48,17 +48,31 @@ export function deseneazaPlan(T, plan, opt = {}) {
     ...(plan.deschideri || []).map(x => ({ ...x, fel: "gol" })),
   ].map(g => ({ ...g, m: mat4(g.t) }));
   const folosite = new Set();
-  // în ce parte se deschide o ușă: spre camera care nu e hol (ușile de cameră se deschid spre cameră); altfel +z
-  const camere = (plan.camere || []).filter(c => Array.isArray(c.c));
-  const eHol = c => /hol|coridor|antreu|hall/i.test(String(c.nume || "").normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
-  const spreCamera = u => {
-    if (!camere.length || !u.m) return 1;
-    const c = new T.Vector3().setFromMatrixPosition(u.m), z = new T.Vector3().setFromMatrixColumn(u.m, 2).normalize();
-    const cea = p => camere.reduce((b, k) => { const d = Math.hypot(k.c[0] - p.x, k.c[2] - p.z); return d < b.d ? { d, k } : b; }, { d: Infinity }).k;
-    const plus = cea(c.clone().addScaledVector(z, 0.8)), minus = cea(c.clone().addScaledVector(z, -0.8));
-    if (plus && minus && eHol(plus) !== eHol(minus)) return eHol(plus) ? -1 : 1;
-    return 1;
+  // cât loc liber e de la ușă, pe direcția dir, până la primul perete (alt perete decât al ușii); Infinity = afară
+  const liber = (c, dir) => {
+    let best = Infinity;
+    for (const w of pereti) {
+      const wc = new T.Vector3().setFromMatrixPosition(w.m), ax = new T.Vector3().setFromMatrixColumn(w.m, 0).normalize();
+      const n = new T.Vector3(-ax.z, 0, ax.x), den = dir.x * n.x + dir.z * n.z;
+      if (Math.abs(den) < 1e-3) continue;
+      const t = ((wc.x - c.x) * n.x + (wc.z - c.z) * n.z) / den;
+      if (t < 0.2 || t >= best) continue;
+      const hx = c.x + dir.x * t - wc.x, hz = c.z + dir.z * t - wc.z;
+      if (Math.abs(hx * ax.x + hz * ax.z) <= w.d[0] / 2 + 0.05) best = t;
+    }
+    return best;
   };
+  // ușile de cameră se deschid spre cameră = partea cu mai mult loc (holul e îngust); ușa spre afară (balcon) = spre interior
+  const parteaUsii = u => {
+    if (!u.m) return { S: 1, afara: false };
+    const c = new T.Vector3().setFromMatrixPosition(u.m), z = new T.Vector3().setFromMatrixColumn(u.m, 2).setY(0).normalize();
+    const plus = liber(c, z), minus = liber(c, z.clone().negate());
+    if (!isFinite(plus) && !isFinite(minus)) return { S: 1, afara: false };
+    if (!isFinite(plus) || plus > 8) return { S: -1, afara: true };
+    if (!isFinite(minus) || minus > 8) return { S: 1, afara: true };
+    return { S: plus >= minus ? 1 : -1, afara: false };
+  };
+  const spreCamera = u => parteaUsii(u).S;
   const pereti = (plan.pereti || []).map(w => ({ ...w, m: mat4(w.t) }));
   const eticheta = (me, el) => { if (el) me.traverse(x => { x.userData.el = el; }); return me; };
   for (const w of pereti) {
@@ -128,7 +142,7 @@ export function deseneazaPlan(T, plan, opt = {}) {
       const loc = new T.Matrix4().copy(w.m).multiply(new T.Matrix4().makeTranslation((o.a + o.b) / 2, 0, 0));
       const n0 = continut.children.length;
       if (o.g.fel === "fereastra") fereastra(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros);
-      if (o.g.fel === "usa") usa(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros, o.g.deschisa, spreCamera(o.g) * (o.g.inv ? -1 : 1), o.g.bal, o.g.geam);
+      if (o.g.fel === "usa") usa(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros, o.g.deschisa, spreCamera(o.g) * (o.g.inv ? -1 : 1), o.g.bal, o.g.geam ?? parteaUsii(o.g).afara);
       continut.children.slice(n0).forEach(ch => eticheta(ch, o.g.el));
     }
     if (x < L / 2 && !contur) bucata(x, L / 2, -H / 2, H / 2);
@@ -150,7 +164,32 @@ export function deseneazaPlan(T, plan, opt = {}) {
     }
     return best;
   };
-  for (const o of plan.obiecte || []) {
+  // biroul: Apple îl dă drept „dulap” jos; dulap de 60–90 cm, lat, cu scaun lângă → birou.
+  // scaunul băgat în masă / birou: scos în fața ei, cât să stea lipit de margine
+  const obiecte = (plan.obiecte || []).map(o => ({ ...o, t: o.t && o.t.slice() }));
+  const centru = o => new T.Vector3(o.t[12], o.t[13], o.t[14]);
+  const scaune = obiecte.filter(o => o.c === "chair" && o.t);
+  for (const o of obiecte) {
+    if (o.felAles || o.c !== "storage" || !o.t || (o.a || []).includes("shelf")) continue;
+    const [w, h, l] = o.d;
+    if (h < 0.6 || h > 0.9 || Math.max(w, l) < 0.9) continue;
+    if (scaune.some(sc => centru(sc).setY(0).distanceTo(centru(o).setY(0)) < Math.max(w, l) / 2 + 0.7)) o.c = "desk";
+  }
+  for (const sc of scaune) {
+    for (const tb of obiecte) {
+      if (!tb.t || !["table", "desk"].includes(tb.c)) continue;
+      const m = mat4(tb.t), inv = m.clone().invert(), q = centru(sc).applyMatrix4(inv);
+      const [w, , l] = tb.d;
+      if (Math.abs(q.x) > w / 2 || Math.abs(q.z) > l / 2) continue;
+      // fața mesei = partea mai departe de perete; scaunul acolo, pe jumătate sub blat
+      const pz = new T.Vector3(0, 0, l / 2).applyMatrix4(m), nz = new T.Vector3(0, 0, -l / 2).applyMatrix4(m);
+      const fata = laPerete(nz) <= laPerete(pz) ? 1 : -1;
+      const nou = new T.Vector3(q.x, q.y, fata * (l / 2 + Math.min(sc.d[0], sc.d[2]) * 0.2)).applyMatrix4(m);
+      sc.t[12] = nou.x; sc.t[14] = nou.z;
+      break;
+    }
+  }
+  for (const o of obiecte) {
     const m = mat4(o.t), d = o.d;
     // spatele obiectului = capătul (pe z) mai aproape de un perete
     const fata = (() => {
@@ -634,12 +673,12 @@ export function aplicaCorectiile(plan) {
     if (k === "usi" && (c === "balama_invers" || c === "ambele_invers")) x.bal = true;
     if (k === "usi" && typeof c === "string" && c.startsWith("u:")) {
       const f = c.slice(2).split(",");
-      x.inv = f.includes("inv"); x.bal = f.includes("bal"); x.geam = f.includes("geam");
+      x.inv = f.includes("inv"); x.bal = f.includes("bal"); x.geam = f.includes("geam") || undefined;
     }
     if (k === "obiecte" && typeof c === "string") {
       // părți despărțite cu „;”: c:<fel>, m:<x>,<z> (mutat, cm), intors
       for (const p of c.split(";")) {
-        if (p.startsWith("c:")) x.c = p.slice(2);
+        if (p.startsWith("c:")) { x.c = p.slice(2); x.felAles = true; }
         else if (p === "intors") x.intors = true;
         else if (p.startsWith("m:") && x.t) { const [mx, mz] = p.slice(2).split(",").map(Number); x.t = x.t.slice(); x.t[12] = mx / 100; x.t[14] = mz / 100; }
       }

@@ -15,7 +15,24 @@ struct Scanare: UIViewRepresentable {
         let v = RoomCaptureView(frame: .zero, arSession: sesiune)
         v.delegate = context.coordinator
         v.captureSession.run(configuration: RoomCaptureSession.Configuration())
+        Scanare.pornesteSuprafetele(sesiune, incercare: 0)
         return v
+    }
+
+    /// RoomPlan runs its own AR configuration without the LiDAR mesh, so ARMeshAnchors never came (diag: 0 meshes).
+    /// Once RoomPlan's configuration is up, run the same configuration with mesh + classification, without resetting
+    /// tracking (same coordinates); RoomPlan keeps working on it. Used for roof windows and built-in wardrobes.
+    static func pornesteSuprafetele(_ s: ARSession, incercare: Int) {
+        guard ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification), incercare < 10 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            guard let c = s.configuration as? ARWorldTrackingConfiguration else {
+                pornesteSuprafetele(s, incercare: incercare + 1); return
+            }
+            if c.sceneReconstruction.contains(.meshWithClassification) { return }
+            guard let n = c.copy() as? ARWorldTrackingConfiguration else { return }
+            n.sceneReconstruction = .meshWithClassification
+            s.run(n, options: [])
+        }
     }
 
     func updateUIView(_ v: RoomCaptureView, context: Context) {
