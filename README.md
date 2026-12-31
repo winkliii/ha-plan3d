@@ -21,3 +21,8 @@ Optional: `inaltime` (px, default 560), `taietura` (0–100, default 55), `doar_
 `modele: [{nume, url}]` for GLB / OBJ files exported from other scanner apps.
 
 Romanian: vezi [README.ro.md](README.ro.md).
+
+## Aplicația iOS / iOS app
+
+- Politica de confidențialitate / Privacy policy: [docs/privacy.md](docs/privacy.md)
+- Recunoașterea obiectelor (Beta) folosește YOLOv3 (domeniul public), în varianta Core ML de la Apple; se descarcă cu `scripts/aduce-modelul.sh` (nu e în git).
