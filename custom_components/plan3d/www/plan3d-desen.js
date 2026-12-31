@@ -70,6 +70,24 @@ export function deseneazaPlan(T, plan, opt = {}) {
     if (!isFinite(plus) && !isFinite(minus)) return { S: 1, afara: false };
     if (!isFinite(plus) || plus > 8) return { S: -1, afara: true };
     if (!isFinite(minus) || minus > 8) return { S: 1, afara: true };
+    // holul: ușa se deschide mereu spre camera de cealaltă parte (camera = cel mai apropiat centru, la 0,7 m de ușă)
+    const camLa = v => {
+      let best = null, bd = Infinity;
+      for (const k of plan.camere || []) {
+        if (!Array.isArray(k.c)) continue;
+        const d = Math.hypot(k.c[0] - v.x, k.c[2] - v.z);
+        if (d < bd) { bd = d; best = k; }
+      }
+      return best;
+    };
+    const eHol = k => !!k && /hol|coridor|hall|antreu|culoar/i.test(k.nume || "");
+    const kp = camLa(c.clone().addScaledVector(z, 0.7)), km = camLa(c.clone().addScaledVector(z, -0.7));
+    if (kp !== km && eHol(kp) !== eHol(km)) return { S: eHol(kp) ? -1 : 1, afara: false };
+    // ambele părți „văd” aceeași cameră (holul lung are centrul departe): ușa se deschide spre centrul ei
+    if (kp && kp === km && !eHol(kp)) {
+      const dp = Math.hypot(kp.c[0] - (c.x + z.x * 0.7), kp.c[2] - (c.z + z.z * 0.7)), dm = Math.hypot(kp.c[0] - (c.x - z.x * 0.7), kp.c[2] - (c.z - z.z * 0.7));
+      return { S: dp <= dm ? 1 : -1, afara: false };
+    }
     return { S: plus >= minus ? 1 : -1, afara: false };
   };
   const spreCamera = u => parteaUsii(u).S;
@@ -142,7 +160,7 @@ export function deseneazaPlan(T, plan, opt = {}) {
       const loc = new T.Matrix4().copy(w.m).multiply(new T.Matrix4().makeTranslation((o.a + o.b) / 2, 0, 0));
       const n0 = continut.children.length;
       if (o.g.fel === "fereastra") fereastra(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros);
-      if (o.g.fel === "usa") usa(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros, o.g.deschisa, spreCamera(o.g) * (o.g.inv ? -1 : 1), o.g.bal, o.g.geam ?? parteaUsii(o.g).afara);
+      if (o.g.fel === "usa") usa(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros, o.g.deschisa, spreCamera(o.g) * (o.g.inv ? -1 : 1) * (new T.Vector3().setFromMatrixColumn(o.g.m, 2).dot(new T.Vector3().setFromMatrixColumn(w.m, 2)) < 0 ? -1 : 1), o.g.bal, o.g.geam ?? parteaUsii(o.g).afara);
       continut.children.slice(n0).forEach(ch => eticheta(ch, o.g.el));
     }
     if (x < L / 2 && !contur) bucata(x, L / 2, -H / 2, H / 2);
@@ -179,7 +197,23 @@ export function deseneazaPlan(T, plan, opt = {}) {
       const q = centru(tv).applyMatrix4(inv);
       return Math.abs(q.x) < w / 2 + 0.1 && Math.abs(q.z) < l / 2 + 0.3 && q.y > h / 2 - 0.1;
     })());
-    if (subTv) continue;
+    if (subTv) {
+      const tv = obiecte.find(t => t.c === "television" && t.t && (() => { const q = centru(t).applyMatrix4(inv); return Math.abs(q.x) < w / 2 + 0.1 && Math.abs(q.z) < l / 2 + 0.3 && q.y > h / 2 - 0.1; })());
+      const tx = centru(tv).applyMatrix4(inv).x, tw = tv.d[0] + 0.2;
+      const st = Math.max(-w / 2, tx - tw / 2), dr = Math.min(w / 2, tx + tw / 2);
+      // partea liberă cea mai mare, cu un scaun în fața ei
+      const [a, b] = (st + w / 2) > (w / 2 - dr) ? [-w / 2, st] : [dr, w / 2];
+      if (b - a < 0.7) continue;
+      const mx = (a + b) / 2;
+      const m0 = mat4(o.t), cDesk = new T.Vector3(mx, 0, 0).applyMatrix4(m0);
+      if (!scaune.some(sc => centru(sc).setY(0).distanceTo(cDesk.clone().setY(0)) < (b - a) / 2 + 0.8)) continue;
+      const cDul = new T.Vector3((st + dr) / 2, 0, 0).applyMatrix4(m0);
+      const birou = { ...o, c: "desk", t: o.t.slice(), d: [b - a, h, l], el: undefined };
+      birou.t[12] = cDesk.x; birou.t[14] = cDesk.z;
+      o.t[12] = cDul.x; o.t[14] = cDul.z; o.d = [dr - st, h, l];
+      obiecte.push(birou);
+      continue;
+    }
     if (scaune.some(sc => centru(sc).setY(0).distanceTo(centru(o).setY(0)) < Math.max(w, l) / 2 + 0.7)) o.c = "desk";
   }
   for (const sc of scaune) {
@@ -191,7 +225,7 @@ export function deseneazaPlan(T, plan, opt = {}) {
       // fața mesei = partea mai departe de perete; scaunul acolo, pe jumătate sub blat
       const pz = new T.Vector3(0, 0, l / 2).applyMatrix4(m), nz = new T.Vector3(0, 0, -l / 2).applyMatrix4(m);
       const fata = laPerete(nz) <= laPerete(pz) ? 1 : -1;
-      const nou = new T.Vector3(q.x, q.y, fata * (l / 2 + Math.min(sc.d[0], sc.d[2]) * 0.2)).applyMatrix4(m);
+      const nou = new T.Vector3(q.x, q.y, fata * (l / 2 + Math.min(sc.d[0], sc.d[2]) / 2 + 0.05)).applyMatrix4(m);
       sc.t[12] = nou.x; sc.t[14] = nou.z;
       break;
     }
@@ -222,8 +256,15 @@ export function deseneazaPlan(T, plan, opt = {}) {
     const t = new T.Matrix4().makeBasis(u, v, n).setPosition(c);
     veluxuri.push({ t: t.toArray(), d: [0.78, 1.18, 0.05], el: w.el });
   }
+  // geamul „în picioare” găsit de LiDAR e bun doar dacă stă pe un perete (oglindă, ușă de sticlă de dulap, geam văzut afară = nu)
+  const peUnPerete = mm => {
+    const p = new T.Vector3().setFromMatrixPosition(mm), n = new T.Vector3().setFromMatrixColumn(mm, 2).normalize();
+    if (Math.abs(n.y) > 0.35) return true;
+    return planeP.some(w => Math.abs(w.n.dot(n)) > 0.9 && Math.abs(p.clone().sub(w.p).dot(w.n)) < 0.3 && Math.abs(p.clone().sub(w.p).dot(w.ax)) < w.L / 2);
+  };
   for (const o of veluxuri) {
     if (!Array.isArray(o.t) || o.t.length !== 16) continue;
+    if (!o.el?.startsWith?.("pereti") && !peUnPerete(mat4(o.t))) continue;
     const g = new T.Group(); g.matrixAutoUpdate = false; g.matrix.copy(mat4(o.t));
     const [w, h] = o.d, f = 0.06;
     piesa(T, g, new T.BoxGeometry(w - 2 * f, h - 2 * f, 0.02), M(C.sticla, { transparent: true, opacity: 0.55, roughness: 0.05, metalness: 0.1, side: T.DoubleSide }), 0, 0, 0);
@@ -490,6 +531,16 @@ function mobila(T, M, cat, d, fata, a = []) {
       }
       break;
     }
+    case "golscara": {
+      // gol în podea pentru scara spre parter: negru, cu balustradă pe margini
+      piesa(T, g, new T.BoxGeometry(w, 0.01, l), M("#14161a", { roughness: 1 }), 0, jos + 0.012, 0);
+      for (let i = 1; i <= 5; i++) piesa(T, g, new T.BoxGeometry(w * 0.9, 0.005, l / 7), M("#2c3036"), 0, jos + 0.02, Z(-l / 2 + l * i / 6));
+      const bal = M("#8b9097", { metalness: 0.5, roughness: 0.4 });
+      piesa(T, g, new T.BoxGeometry(0.04, 0.04, l), bal, -w / 2, jos + 0.9, 0);
+      piesa(T, g, new T.BoxGeometry(w, 0.04, 0.04), bal, 0, jos + 0.9, Z(-l / 2));
+      for (let k = 0; k <= 4; k++) piesa(T, g, new T.BoxGeometry(0.025, 0.9, 0.025), bal, -w / 2, jos + 0.45, -l / 2 + l * k / 4);
+      break;
+    }
     case "stairs": {
       const n = Math.max(3, Math.round(h / 0.18));
       for (let i = 0; i < n; i++)
@@ -718,7 +769,7 @@ export const MARIMI_NOI = {
   radiator: [1.0, 0.6, 0.1], sink: [0.6, 0.85, 0.45], desk: [1.4, 0.75, 0.7], monitor: [0.6, 0.45, 0.2], storage: [1.0, 2.0, 0.6],
   builtin: [1.2, 2.4, 0.6], chair: [0.5, 0.9, 0.5], bed: [1.6, 0.5, 2.0], table: [1.2, 0.75, 0.8], toilet: [0.4, 0.8, 0.65],
   basket: [0.45, 0.6, 0.35], plant: [0.4, 1.0, 0.4], television: [1.2, 0.7, 0.1], washerDryer: [0.6, 0.85, 0.6], sofa: [2.0, 0.85, 0.9],
-  bathtub: [1.7, 0.55, 0.75], refrigerator: [0.6, 1.8, 0.65], stove: [0.6, 0.85, 0.6],
+  golscara: [1.0, 0.9, 2.6], bathtub: [1.7, 0.55, 0.75], refrigerator: [0.6, 1.8, 0.65], stove: [0.6, 0.85, 0.6],
 };
 // rotire în jurul lui y cu unghiul u + mutare, ca listă de 16 numere (ordinea coloanelor, ca la RoomPlan)
 function Matrix4Simplu(u, x, y, z) {
