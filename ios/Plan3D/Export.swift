@@ -48,9 +48,26 @@ enum Export {
         for g in camere.flatMap(\.gasite.geamuri) where !geamuri.contains(where: { aproape(poz($0), poz(g), 0.4) }) { geamuri.append(g) }
         let langaUsi = s.doors.map { $0.transform.columns.3 } + s.openings.map { $0.transform.columns.3 }
         let dulapCunoscut = s.objects.filter { $0.category == .storage }.map { $0.transform.columns.3 }
+        let podea = s.walls.map { $0.transform.columns.3.y - $0.dimensions.y / 2 }.min() ?? 0
+        func normala(_ o: [String: Any]) -> SIMD3<Float> {
+            let t = o["t"] as? [Double] ?? []
+            return t.count == 16 ? SIMD3(Float(t[8]), Float(t[9]), Float(t[10])) : .zero
+        }
+        // a built-in wardrobe door lies in a wall: parallel to it, at most 12 cm away, inside its length
+        func peUnPerete(_ o: [String: Any]) -> Bool {
+            let p = poz(o), n = normala(o)
+            return s.walls.contains { w in
+                let wn = SIMD3<Float>(w.transform.columns.2.x, w.transform.columns.2.y, w.transform.columns.2.z)
+                let wc = SIMD3<Float>(w.transform.columns.3.x, w.transform.columns.3.y, w.transform.columns.3.z)
+                let wx = SIMD3<Float>(w.transform.columns.0.x, w.transform.columns.0.y, w.transform.columns.0.z)
+                return abs(dot(wn, n)) > 0.95 && abs(dot(p - wc, wn)) < 0.12 && abs(dot(p - wc, wx)) < w.dimensions.x / 2
+            }
+        }
+        geamuri = geamuri.filter { poz($0).y - podea > 1.7 }
         var dulapuri: [[String: Any]] = []
         for d in camere.flatMap(\.gasite.dulapuri) {
             let p = poz(d)
+            if !peUnPerete(d) { continue }
             if langaUsi.contains(where: { aproape(SIMD3($0.x, $0.y, $0.z), p, 0.7) }) { continue }
             if dulapCunoscut.contains(where: { aproape(SIMD3($0.x, $0.y, $0.z), p, 0.5) }) { continue }
             if dulapuri.contains(where: { aproape(poz($0), p, 0.4) }) { continue }
@@ -59,6 +76,12 @@ enum Export {
         return [
             "v": 1,
             "geamuri_acoperis": geamuri,
+            "diag": [
+                "app": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
+                "camere": camere.map { ["plase": $0.gasite.plase, "clasificate": $0.gasite.clasificate, "fete": $0.gasite.fete,
+                                        "geam": $0.gasite.feteGeam, "usa": $0.gasite.feteUsa,
+                                        "g": $0.gasite.geamuri.count, "d": $0.gasite.dulapuri.count] },
+            ],
             "dulapuri": dulapuri,
             "pereti": s.walls.map(suprafata),
             "usi": usi,

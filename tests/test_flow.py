@@ -145,7 +145,13 @@ async def test_corrections_saved_and_dropped_by_new_scan(
     data = hass.data["plan3d"]
     await data.async_save("parter", "Parter", sample_plan())
     ws = await hass_ws_client(hass)
-    good = {"pereti:1": "grinda", "ferestre:0": "usa", "obiecte:0": "c:radiator", "usi:0": "sters"}
+    good = {
+        "pereti:1": "grinda",
+        "pereti:0": "v:-35:1",
+        "ferestre:0": "usa",
+        "obiecte:0": "c:radiator",
+        "usi:0": "ambele_invers",
+    }
     await ws.send_json({"id": 1, "type": "plan3d/corectii", "etaj": "parter", "corectii": good})
     res = await ws.receive_json()
     assert res["success"], res
@@ -159,6 +165,9 @@ async def test_corrections_saved_and_dropped_by_new_scan(
             {"ferestre:0": "c:radiator"},
             {"obiecte:0": "<script>"},
             {"altceva:0": "sters"},
+            {"usi:0": "v:10:1"},  # a roof window sits on a wall
+            {"pereti:0": "balama_invers"},
+            {"pereti:0": "v:10:2"},
         ),
         start=2,
     ):

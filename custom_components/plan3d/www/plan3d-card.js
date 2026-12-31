@@ -3,7 +3,7 @@
 // de o singură folosință (plan3d/cod) și deschide aplicația pe telefon. Merge și cu un fișier GLB / OBJ (config modele: [{nume, url}]).
 // Config: type: custom:plan3d-card, id: casa, titlu, inaltime: 560, taietura: 80, doar_iconite, fara_comutare, puncte: [{e, m, p:[x,y,z], n}].
 // Punctele se pun din card: „✎ Pune entități” → clic pe plan → alegi entitatea → „Salvează” (scrie în configul tabloului).
-const P3_VER = "0.2.0";
+const P3_VER = "0.2.1";
 const P3_COMUTA = ["light", "switch", "input_boolean", "fan"];
 const P3_DOMENII = ["light", "switch", "input_boolean", "fan", "sensor", "binary_sensor", "climate", "cover", "lock", "media_player", "camera", "valve"];
 const P3_ICON = { light: "mdi:lightbulb", switch: "mdi:toggle-switch-variant", input_boolean: "mdi:toggle-switch-variant", fan: "mdi:fan",
@@ -498,7 +498,7 @@ class Plan3dCard extends HTMLElement {
       const m = new T.Vector2(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
       const ray = new T.Raycaster(); ray.setFromCamera(m, this._cam);
       const hit = ray.intersectObject(this._obiect, true).find(x => this._planRp || this._taie >= 100 || x.point.y <= this._plan.constant + 0.001);
-      if (this._corect) { if (hit) this._fereastraCorectura(hit.object); else this._inchideFereastra(); return; }
+      if (this._corect) { if (hit) this._fereastraCorectura(hit.object, hit.point); else this._inchideFereastra(); return; }
       if (!hit) return;
       const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new T.Vector3(0, 1, 0);
       const pt = hit.point.clone().addScaledVector(n, 0.08);
@@ -592,7 +592,7 @@ class Plan3dCard extends HTMLElement {
     clearTimeout(this._tNota); this._tNota = setTimeout(() => { n.hidden = true; }, 3500);
   }
 
-  _fereastraCorectura(obj) {
+  _fereastraCorectura(obj, punct) {
     let o = obj; while (o && !o.userData.el) o = o.parent;
     const el = o && o.userData.el;
     if (!el) { this._inchideFereastra(); return; }
@@ -602,8 +602,9 @@ class Plan3dCard extends HTMLElement {
     const NUME = { pereti: "Perete", usi: "Ușă", ferestre: "Geam", deschideri: "Gol (trecere)", obiecte: "Mobilă",
       geamuri_acoperis: "Geam de acoperiș", dulapuri: "Dulap în perete" };
     const OPT = {
-      pereti: [["grinda", "E doar o grindă (sus)"], ["sters", "Nu e perete — scoate-l"]],
-      usi: [["fereastra", "E geam"], ["gol", "E gol, fără ușă"], ["sters", "Scoate-o"]],
+      pereti: [["grinda", "E doar o grindă (sus)"], ["velux", "Deasupra, aici, e un geam de acoperiș (Velux)"], ["sters", "Nu e perete — scoate-l"]],
+      usi: [["deschide_invers", "Se deschide în partea cealaltă"], ["balama_invers", "Balamaua e pe partea cealaltă"],
+        ["ambele_invers", "Ambele invers"], ["fereastra", "E geam"], ["gol", "E gol, fără ușă"], ["sters", "Scoate-o"]],
       ferestre: [["usa", "E ușă"], ["gol", "E gol, fără geam"], ["sters", "Scoate-l"]],
       deschideri: [["usa", "E ușă"], ["fereastra", "E geam"], ["sters", "Scoate-l"]],
       geamuri_acoperis: [["sters", "Nu e acolo — scoate-l"]],
@@ -626,13 +627,24 @@ class Plan3dCard extends HTMLElement {
     f.className = "ed";
     f.innerHTML = `<b>🛠 ${NUME[lista] || "Element"}${fel ? " (" + this._esc(fel) + ")" : ""}</b>
       <div class="ls">${OPT.map(([k, t]) => `<div data-k="${k}" class="${acum === k ? "on" : ""}">${acum === k ? "✔" : "•"} ${this._esc(t)}</div>`).join("")}
-      ${acum ? `<div data-k="">↺ Cum a fost scanat</div>` : ""}</div>
+      ${acum ? `<div data-k="">↺ ${String(acum).startsWith("v:") ? "Scoate geamul de acoperiș" : "Cum a fost scanat"}</div>` : ""}</div>
       <div class="bt"><button class="nu">Închide</button></div>`;
     this._sc.appendChild(f);
     f.querySelector(".nu").onclick = () => this._inchideFereastra();
     f.querySelectorAll("[data-k]").forEach(d => d.onclick = async () => {
       const nou = Object.assign({}, cor);
-      if (d.dataset.k) nou[el] = d.dataset.k; else delete nou[el];
+      let k = d.dataset.k;
+      if (k === "velux") {
+        // locul atins pe perete: cât de departe de mijlocul peretelui și din ce parte (în coordonatele planului)
+        const T = this._T, i = +el.split(":")[1], w = (this._planRp.pereti || [])[i];
+        if (!w || !punct || !this._loc) return;
+        const p = this._loc.worldToLocal(punct.clone());
+        const m = new T.Matrix4().fromArray(w.t), c = new T.Vector3().setFromMatrixPosition(m);
+        const ax = new T.Vector3().setFromMatrixColumn(m, 0).normalize(), z = new T.Vector3().setFromMatrixColumn(m, 2).normalize();
+        const o = Math.max(-w.d[0] / 2 + 0.4, Math.min(w.d[0] / 2 - 0.4, p.clone().sub(c).dot(ax)));
+        k = `v:${Math.round(o * 100)}:${p.clone().sub(c).dot(z) >= 0 ? 1 : -1}`;
+      }
+      if (k) nou[el] = k; else delete nou[el];
       this._inchideFereastra();
       await this._salveazaCorecturile(nou);
     });

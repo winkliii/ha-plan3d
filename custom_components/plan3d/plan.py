@@ -101,12 +101,39 @@ def clean_plan(raw: Any) -> dict[str, Any]:
                 "c": _nums(room.get("c"), 3, f"camere[{i}]"),
             }
         )
+    diag = raw.get("diag")
+    if isinstance(diag, dict):
+        # what the phone saw (mesh pieces, classified faces): small numbers only, for checking the detection
+        def simple(v: Any, depth: int = 0) -> Any:
+            if isinstance(v, bool) or v is None:
+                return v
+            if isinstance(v, int | float):
+                return v if math.isfinite(v) else None
+            if isinstance(v, str):
+                return clean_name(v)
+            if isinstance(v, list) and depth < 2:
+                return [simple(x, depth + 1) for x in v[:MAX_ROOMS]]
+            if isinstance(v, dict) and depth < 2:
+                return {clean_name(k)[:20]: simple(x, depth + 1) for k, x in list(v.items())[:20]}
+            return None
+
+        plan["diag"] = simple(diag)
     if not plan["pereti"] and not plan["podele"]:
         raise PlanError("planul nu are nici pereți, nici podea")
     return plan
 
 
-CORRECTIONS = ("grinda", "usa", "fereastra", "gol", "sters")
+CORRECTIONS = (
+    "grinda",
+    "usa",
+    "fereastra",
+    "gol",
+    "sters",
+    "deschide_invers",
+    "balama_invers",
+    "ambele_invers",
+)
+_VELUX = re.compile(r"v:-?\d{1,4}:-?1")
 _CORR_KEY = re.compile(
     r"(pereti|usi|ferestre|deschideri|obiecte|geamuri_acoperis|dulapuri):\d{1,4}"
 )
@@ -119,10 +146,11 @@ def clean_corrections(raw: Any, plan: dict[str, Any]) -> dict[str, str]:
     out: dict[str, str] = {}
     for key, value in raw.items():
         is_kind = isinstance(value, str) and re.fullmatch(r"c:[a-zA-Z]{1,20}", value) is not None
+        is_velux = isinstance(value, str) and _VELUX.fullmatch(value) is not None
         if (
             not isinstance(key, str)
             or not _CORR_KEY.fullmatch(key)
-            or (value not in CORRECTIONS and not is_kind)
+            or (value not in CORRECTIONS and not is_kind and not is_velux)
         ):
             raise PlanError(f"corectură greșită: {key}")
         lista, idx = key.split(":")
@@ -134,6 +162,10 @@ def clean_corrections(raw: Any, plan: dict[str, Any]) -> dict[str, str]:
             raise PlanError(f"{key} se poate doar scoate")
         if value in ("usa", "fereastra", "gol") and lista in ("pereti", "obiecte"):
             raise PlanError(f"{key} nu poate fi {value}")
+        if is_velux and lista != "pereti":
+            raise PlanError("geamul de acoperiș se pune pe un perete")
+        if value in ("deschide_invers", "balama_invers", "ambele_invers") and lista != "usi":
+            raise PlanError("doar o ușă se deschide invers")
         if is_kind and lista != "obiecte":
             raise PlanError("doar mobila își schimbă felul")
         out[key] = value

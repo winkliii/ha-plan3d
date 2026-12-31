@@ -7,6 +7,8 @@ import SwiftUI
 struct Gasite {
     var geamuri: [[String: Any]] = []   // {"t": 16 numbers, "d": [w, h, 0.05]} — z axis = into the room
     var dulapuri: [[String: Any]] = []
+    /// What the phone saw, sent with the plan to check the detection on real data.
+    var plase = 0, clasificate = 0, fete = 0, feteGeam = 0, feteUsa = 0
 }
 
 enum Detalii {
@@ -28,13 +30,18 @@ enum Detalii {
     static func analizeaza(_ s: ARSession) -> Gasite {
         guard let anchors = s.currentFrame?.anchors.compactMap({ $0 as? ARMeshAnchor }), !anchors.isEmpty else { return Gasite() }
         var geam: [Fata] = [], usa: [Fata] = []
+        var diag = Gasite()
+        diag.plase = anchors.count
         for a in anchors {
             let g = a.geometry
+            diag.fete += g.faces.count
             guard let cls = g.classification else { continue }
+            diag.clasificate += 1
             let m = a.transform
             for f in 0..<g.faces.count {
                 let k = g.clasa(cls, f)
                 guard k == .window || k == .door else { continue }
+                if k == .window { diag.feteGeam += 1 } else { diag.feteUsa += 1 }
                 let ix = g.indici(f)
                 let p = ix.map { i -> SIMD3<Float> in
                     let v = g.varf(i)
@@ -49,7 +56,7 @@ enum Detalii {
                 if k == .door, abs(n.y) < 0.3 { usa.append(Fata(c: c, n: n, a: ar)) }
             }
         }
-        var out = Gasite()
+        var out = diag
         for g in grupuri(geam) where g.a >= 0.12 { if let o = cutie(g.f, minW: 0.3, minH: 0.3) { out.geamuri.append(o) } }
         for g in grupuri(usa) where g.a >= 0.5 { if let o = cutie(g.f, minW: 0.4, minH: 1.0) { out.dulapuri.append(o) } }
         return out

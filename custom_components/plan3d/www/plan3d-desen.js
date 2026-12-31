@@ -100,7 +100,7 @@ export function deseneazaPlan(T, plan, opt = {}) {
       const loc = new T.Matrix4().copy(w.m).multiply(new T.Matrix4().makeTranslation((o.a + o.b) / 2, 0, 0));
       const n0 = continut.children.length;
       if (o.g.fel === "fereastra") fereastra(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros);
-      if (o.g.fel === "usa") usa(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros, o.g.deschisa);
+      if (o.g.fel === "usa") usa(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros, o.g.deschisa, o.g.inv, o.g.bal);
       continut.children.slice(n0).forEach(ch => eticheta(ch, o.g.el));
     }
     if (x < L / 2) bucata(x, L / 2, -H / 2, H / 2);
@@ -136,7 +136,19 @@ export function deseneazaPlan(T, plan, opt = {}) {
   }
 
   // --- găsite de LiDAR în aplicație: geamuri de acoperiș (pe suprafața înclinată) și uși de dulap încastrat ---
-  for (const o of plan.geamuri_acoperis || []) {
+  const veluxuri = [...(plan.geamuri_acoperis || [])];
+  for (const w of pereti) {
+    if (!w.velux) continue;
+    // geam de acoperiș pus din card deasupra peretelui: înclinat 45°, spre camera din partea atinsă
+    const ax = new T.Vector3().setFromMatrixColumn(w.m, 0).normalize(), z = new T.Vector3().setFromMatrixColumn(w.m, 2).normalize().multiplyScalar(w.velux.s);
+    const n = z.clone().multiplyScalar(Math.SQRT1_2).add(new T.Vector3(0, -Math.SQRT1_2, 0)).normalize();
+    const u = new T.Vector3().crossVectors(new T.Vector3(0, 1, 0), n).normalize(), v = new T.Vector3().crossVectors(n, u);
+    const sus = new T.Vector3().setFromMatrixPosition(w.m).addScaledVector(ax, w.velux.o).add(new T.Vector3(0, w.d[1] / 2, 0));
+    const c = sus.addScaledVector(v, 0.65).addScaledVector(n, -0.05);
+    const t = new T.Matrix4().makeBasis(u, v, n).setPosition(c);
+    veluxuri.push({ t: t.toArray(), d: [0.78, 1.18, 0.05], el: w.el });
+  }
+  for (const o of veluxuri) {
     if (!Array.isArray(o.t) || o.t.length !== 16) continue;
     const g = new T.Group(); g.matrixAutoUpdate = false; g.matrix.copy(mat4(o.t));
     const [w, h] = o.d, f = 0.06;
@@ -227,18 +239,19 @@ function fereastra(T, rad, M, loc, w, y0, y1, gros) {
   rad.add(g);
 }
 
-function usa(T, rad, M, loc, w, y0, y1, gros, deschisa) {
+function usa(T, rad, M, loc, w, y0, y1, gros, deschisa, inv, bal) {
   if (y1 - y0 < 0.02) return;
   const g = new T.Group(); g.matrixAutoUpdate = false; g.matrix.copy(loc);
   const h = y1 - y0, f = 0.05, toc = M(C.toc, { roughness: 0.5 });
   piesa(T, g, new T.BoxGeometry(f, h, gros + 0.02), toc, -w / 2 + f / 2, (y0 + y1) / 2, 0);
   piesa(T, g, new T.BoxGeometry(f, h, gros + 0.02), toc, w / 2 - f / 2, (y0 + y1) / 2, 0);
-  // foaia ușii, cu balamaua în stânga; deschisă = rotită 75°
-  const lat = w - 2 * f;
-  const piv = new T.Group(); piv.position.set(-w / 2 + f, 0, gros / 2); g.add(piv);
-  piv.rotation.y = deschisa ? -Math.PI * 0.42 : 0;
-  piesa(T, piv, new T.BoxGeometry(lat, h - 0.02, 0.04), M(C.usa, { roughness: 0.55 }), lat / 2, (y0 + y1) / 2, deschisa ? 0.02 : -gros / 2);
-  piesa(T, piv, new T.SphereGeometry(0.03, 12, 8), M(C.maner, { metalness: 0.7, roughness: 0.3 }), lat - 0.08, y0 + 1.0, deschisa ? 0.06 : -gros / 2 + 0.04);
+  // foaia ușii: RoomPlan nu spune partea în care se deschide nici balamaua → implicit spre -z, balama în stânga;
+  // „se deschide invers” = spre +z, „balamaua invers” = în dreapta (corecturi din card)
+  const lat = w - 2 * f, sz = inv ? 1 : -1, sx = bal ? -1 : 1;
+  const piv = new T.Group(); piv.position.set(sx * (-w / 2 + f), 0, sz * gros / 2); g.add(piv);
+  piv.rotation.y = deschisa ? sz * sx * Math.PI * 0.42 : 0;
+  piesa(T, piv, new T.BoxGeometry(lat, h - 0.02, 0.04), M(C.usa, { roughness: 0.55 }), sx * lat / 2, (y0 + y1) / 2, deschisa ? sz * 0.02 : -sz * gros / 2);
+  piesa(T, piv, new T.SphereGeometry(0.03, 12, 8), M(C.maner, { metalness: 0.7, roughness: 0.3 }), sx * (lat - 0.08), y0 + 1.0, deschisa ? sz * 0.06 : -sz * (gros / 2 - 0.04));
   rad.add(g);
 }
 
@@ -511,7 +524,13 @@ export function aplicaCorectiile(plan) {
   for (const k of LISTE_EL) for (const x of toate[k]) {
     const c = cor[x.el];
     if (c === "sters") continue;
-    if (k === "pereti") { if (c === "grinda") x.fel = "grinda"; P.pereti.push(x); continue; }
+    if (k === "pereti") {
+      if (c === "grinda") x.fel = "grinda";
+      if (typeof c === "string" && c.startsWith("v:")) { const [, o, sd] = c.split(":"); x.velux = { o: +o / 100, s: +sd }; }
+      P.pereti.push(x); continue;
+    }
+    if (k === "usi" && (c === "deschide_invers" || c === "ambele_invers")) x.inv = true;
+    if (k === "usi" && (c === "balama_invers" || c === "ambele_invers")) x.bal = true;
     if (k === "obiecte" && typeof c === "string" && c.startsWith("c:")) { x.c = c.slice(2); P.obiecte.push(x); continue; }
     if (unde[c] && k !== "obiecte") {
       if (c === "usa" && k !== "usi" && x.t && x.d) {

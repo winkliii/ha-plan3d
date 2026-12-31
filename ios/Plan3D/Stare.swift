@@ -63,12 +63,10 @@ final class Stare: ObservableObject {
         // The next screen waits for the scan screen to close (two presentations at once get dropped).
         Task {
             try? await Task.sleep(for: .milliseconds(700))
-            if Detalii.merge {
-                gasiteAcum = Gasite()
-                laDetalii = camera
-            } else {
-                deNumit = camera
-            }
+            // Only reads the mesh RoomPlan already built: changing the AR configuration between rooms moved the
+            // world origin and put the first room askew (seen on the first 0.2.0 scan).
+            gasitePentru = Detalii.analizeaza(sesiune)
+            deNumit = camera
         }
     }
 

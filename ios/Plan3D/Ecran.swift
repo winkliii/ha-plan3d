@@ -23,7 +23,6 @@ struct Ecran: View {
             .navigationTitle(s.cerere?.nume ?? "Plan 3D")
         }
         .fullScreenCover(isPresented: $scanez) { ecranScanare }
-        .fullScreenCover(isPresented: Binding(get: { s.laDetalii != nil }, set: { _ in })) { ecranDetalii }
         .alert("Cum se numește camera?", isPresented: Binding(get: { s.deNumit != nil }, set: { _ in })) {
             TextField("Living, Bucătărie, Dormitor…", text: $numeCamera)
             Button("Păstrează") { s.numeste(numeCamera); numeCamera = "" }
@@ -54,7 +53,17 @@ struct Ecran: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(s.camere) { c in
-                    Label(c.nume, systemImage: "square.split.bottomrightquarter")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(c.nume, systemImage: "square.split.bottomrightquarter")
+                        let r = c.camera
+                        Text("pereți \(r.walls.count) · uși \(r.doors.count) · geamuri \(r.windows.count) · goluri \(r.openings.count) · mobilă \(r.objects.count)")
+                            .font(.caption).foregroundStyle(.secondary)
+                        let g = c.gasite
+                        if g.geamuri.count + g.dulapuri.count > 0 {
+                            Text("găsite: \(g.geamuri.count) geamuri de acoperiș, \(g.dulapuri.count) uși de dulap")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 .onDelete { s.sterge($0) }
             }
@@ -72,7 +81,7 @@ struct Ecran: View {
                         .disabled(s.pas == .trimit)
                     }
                 } footer: {
-                    Text("Mergi încet de-a lungul pereților, cu telefonul la înălțimea pieptului. Treci prin ușă spre camera următoare: aplicația le leagă singură.")
+                    Text("Mergi încet de-a lungul pereților, cu telefonul la înălțimea pieptului, și îndreaptă-l în fiecare colț, sus și jos. Ușile de dulap deschide-le o clipă. Treci prin ușă spre camera următoare: aplicația le leagă singură. Dacă la o cameră lipsește ceva, șterge-o (glisează spre stânga) și scaneaz-o din nou.")
                 }
             }
         }
