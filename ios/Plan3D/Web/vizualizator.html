@@ -90,6 +90,21 @@ window.punePlan = (plan, opt = {}) => {
     msg.textContent = "Planul nu s-a putut desena: " + (e.message || e);
   }
 };
+// modelul AR / fișierul de trimis: exact desenul de pe ecran (culori, mobilă, cote dacă ruleta e pornită),
+// nu modelul alb al lui Apple; trimis aplicației în bucăți base64
+window.exportUsdz = async () => {
+  try {
+    if (!grupPlan) throw new Error("planul nu e încă desenat");
+    const { exportaUsdz } = await import("./plan3d-usdz.js?v=2");
+    const date = await exportaUsdz(grupPlan);
+    const pas = 512 * 1024;
+    for (let i = 0; i < date.length; i += pas) {
+      let s = ""; const b = date.subarray(i, i + pas);
+      for (let j = 0; j < b.length; j += 8192) s += String.fromCharCode.apply(null, b.subarray(j, j + 8192));
+      window.webkit.messageHandlers.usdz.postMessage({ bucata: btoa(s), gata: i + pas >= date.length });
+    }
+  } catch (e) { window.webkit.messageHandlers.usdz.postMessage({ eroare: String(e && e.message || e) }); }
+};
 // ruleta pornită / oprită din aplicație: planul se redesenează, privirea rămâne
 window.ruleta = on => { if (ultim) window.punePlan(ultim.plan, Object.assign({}, ultim.opt, { ruleta: on })); };
 bucla();

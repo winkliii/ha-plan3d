@@ -431,6 +431,48 @@ export function deseneazaPlan(T, plan, opt = {}) {
       const sus = Math.min(w.t[13] + w.d[1] / 2, taieY) + 0.12;
       const sp = eticheta(m(w.d[0]), false); aseaza(sp, w.t, sus); continut.add(sp);
     }
+    // dimensiunea fiecărei camere: distanța dintre pereții opuși, măsurată din centrul ei (pereții lungi,
+    // comuni mai multor camere, au pe cotă lungimea lor întreagă, nu a camerei)
+    const pw = (plan.pereti || []).filter(w => w.t && w.d && w.fel !== "grinda" && w.d[0] >= 0.3).map(w => {
+      const n = Math.hypot(w.t[0], w.t[2]) || 1;
+      return { a: [w.t[0] / n, w.t[2] / n], c: [w.t[12], w.t[14]], L: w.d[0], g: (w.d[2] || 0) / 2 };
+    });
+    const dSeg = (q, w) => {
+      const v = [q[0] - w.c[0], q[1] - w.c[1]];
+      const s = Math.max(-w.L / 2, Math.min(w.L / 2, v[0] * w.a[0] + v[1] * w.a[1]));
+      return Math.hypot(q[0] - w.c[0] - w.a[0] * s, q[1] - w.c[1] - w.a[1] * s);
+    };
+    const raza = (c, dir) => {
+      let best = null;
+      for (const w of pw) {
+        if (Math.abs(w.a[0] * dir[0] + w.a[1] * dir[1]) > 0.2) continue;
+        const nrm = [-w.a[1], w.a[0]], den = nrm[0] * dir[0] + nrm[1] * dir[1];
+        if (Math.abs(den) < 0.5) continue;
+        const t = ((w.c[0] - c[0]) * nrm[0] + (w.c[1] - c[1]) * nrm[1]) / den;
+        if (t <= 0.1 || dSeg([c[0] + dir[0] * t, c[1] + dir[1] * t], w) > 0.05) continue;
+        if (!best || t < best.t) best = { t: t - w.g, w };
+      }
+      return best;
+    };
+    for (const cm of plan.camere || []) {
+      if (!cm.c) continue;
+      const c = [cm.c[0], cm.c[2]];
+      const lang = pw.filter(w => dSeg(c, w) < 4.5).sort((x, y) => y.L - x.L)[0];
+      if (!lang) continue;
+      const a = lang.a, b = [-a[1], a[0]];
+      const r1 = raza(c, a), r2 = raza(c, [-a[0], -a[1]]), r3 = raza(c, b), r4 = raza(c, [-b[0], -b[1]]);
+      if (!r1 || !r2 || !r3 || !r4) continue;
+      const x = r1.t + r2.t, z = r3.t + r4.t;
+      if (x > 15 || z > 15) continue;
+      const sp = eticheta(m(Math.max(x, z)).replace(" m", "") + " × " + m(Math.min(x, z)), false);
+      sp.material.map.image && (sp.material.color && sp.material.color.set(0xffffff));
+      sp.position.set(cm.c[0], yPodea + 0.03, cm.c[2]);
+      sp.position.addScaledVector(new T.Vector3(b[0], 0, b[1]), -0.7);
+      let ang = Math.atan2(-a[1], a[0]);
+      if (Math.cos(ang) < -0.01) ang += Math.PI;
+      sp.rotation.order = "YXZ"; sp.rotation.y = ang; sp.rotation.x = -Math.PI / 2;
+      continut.add(sp);
+    }
     for (const u of [...(plan.usi || []), ...(plan.ferestre || [])]) {
       if (!u.t || !u.d) continue;
       const sp = eticheta(m(u.d[0]), true); aseaza(sp, u.t, Math.min(u.t[13] + u.d[1] / 2, taieY) + 0.3); continut.add(sp);
