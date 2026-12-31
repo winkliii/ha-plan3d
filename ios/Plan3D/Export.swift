@@ -76,13 +76,26 @@ enum Export {
                 return abs(dot(wn, n)) > 0.95 && abs(dot(p - wc, wn)) < 0.12 && abs(dot(p - wc, wx)) < w.dimensions.x / 2
             }
         }
-        geamuri = geamuri.filter { poz($0).y - podea > 1.7 }
+        // LiDAR windows RoomPlan did not draw: sloped / roof ones above 1 m, and upright ones away from RoomPlan's
+        // windows, doors and openings (and not a TV screen)
+        let golurile = (s.windows + s.doors + s.openings).map { ($0.transform.columns.3, $0.dimensions.x) }
+        let ecrane = s.objects.filter { $0.category == .television }.map { $0.transform.columns.3 }
+        func latime(_ o: [String: Any]) -> Float { Float((o["d"] as? [Double])?.first ?? 0) }
+        geamuri = geamuri.filter { g in
+            let p = poz(g), n = normala(g)
+            if n.y < -0.35 { return p.y - podea > 1.0 }
+            if abs(n.y) > 0.35 || latime(g) < 0.4 { return false }
+            if ecrane.contains(where: { aproape(SIMD3($0.x, $0.y, $0.z), p, 0.6) }) { return false }
+            return !golurile.contains { c, w in
+                simd_length(SIMD2(c.x - p.x, c.z - p.z)) < w / 2 + latime(g) / 2 + 0.2
+            }
+        }
         var dulapuri: [[String: Any]] = []
         for d in camere.flatMap(\.gasite.dulapuri) {
             let p = poz(d)
             if !peUnPerete(d) { continue }
-            if langaUsi.contains(where: { aproape(SIMD3($0.x, $0.y, $0.z), p, 0.7) }) { continue }
-            if dulapCunoscut.contains(where: { aproape(SIMD3($0.x, $0.y, $0.z), p, 0.5) }) { continue }
+            if langaUsi.contains(where: { aproape(SIMD3($0.x, $0.y, $0.z), p, 0.5) }) { continue }
+            if dulapCunoscut.contains(where: { aproape(SIMD3($0.x, $0.y, $0.z), p, 0.3) }) { continue }
             if dulapuri.contains(where: { aproape(poz($0), p, 0.4) }) { continue }
             dulapuri.append(d)
         }

@@ -173,11 +173,18 @@ export function deseneazaPlan(T, plan, opt = {}) {
     if (o.felAles || o.c !== "storage" || !o.t || (o.a || []).includes("shelf")) continue;
     const [w, h, l] = o.d;
     if (h < 0.6 || h > 0.9 || Math.max(w, l) < 0.9) continue;
+    // cu televizorul pus pe el rămâne dulap (comoda televizorului)
+    const inv = mat4(o.t).invert();
+    const subTv = obiecte.some(tv => tv.c === "television" && tv.t && (() => {
+      const q = centru(tv).applyMatrix4(inv);
+      return Math.abs(q.x) < w / 2 + 0.1 && Math.abs(q.z) < l / 2 + 0.3 && q.y > h / 2 - 0.1;
+    })());
+    if (subTv) continue;
     if (scaune.some(sc => centru(sc).setY(0).distanceTo(centru(o).setY(0)) < Math.max(w, l) / 2 + 0.7)) o.c = "desk";
   }
   for (const sc of scaune) {
     for (const tb of obiecte) {
-      if (!tb.t || !["table", "desk"].includes(tb.c)) continue;
+      if (!tb.t || !["table", "desk", "storage"].includes(tb.c)) continue;
       const m = mat4(tb.t), inv = m.clone().invert(), q = centru(sc).applyMatrix4(inv);
       const [w, , l] = tb.d;
       if (Math.abs(q.x) > w / 2 || Math.abs(q.z) > l / 2) continue;

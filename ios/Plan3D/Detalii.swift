@@ -52,7 +52,8 @@ enum Detalii {
                 let len = simd_length(cr)
                 guard len > 1e-6 else { continue }
                 let n = cr / len, c = (p[0] + p[1] + p[2]) / 3, ar = len / 2
-                if k == .window, n.y < -0.35 { geam.append(Fata(c: c, n: n, a: ar)) }
+                // every window surface, any tilt: RoomPlan misses windows in sloped attic walls and roofs
+                if k == .window { geam.append(Fata(c: c, n: n, a: ar)) }
                 if k == .door, abs(n.y) < 0.3 { usa.append(Fata(c: c, n: n, a: ar)) }
             }
         }
