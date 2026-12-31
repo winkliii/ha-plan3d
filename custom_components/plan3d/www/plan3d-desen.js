@@ -808,7 +808,12 @@ export function aplicaCorectiile(plan) {
       const f = c.slice(2).split(",");
       x.inv = f.includes("inv"); x.bal = f.includes("bal"); x.geam = f.includes("geam") || undefined;
     }
-    if (k === "recunoscute") x.ai = true;
+    if (k === "recunoscute") {
+      x.ai = true;
+      // recunoașterea pe imagine spune CE e în cadru, nu UNDE: dulapurile, birourile, dușul, scara ies puse aleator
+      // → rămân doar lucrurile mici, văzute de aproape (monitor, termostat, plantă, lampă); restul doar dacă e corectat de mână
+      if (!["monitor", "thermostat", "plant", "lamp"].includes(x.c) && !(typeof c === "string" && c.startsWith("c:"))) continue;
+    }
     if ((k === "obiecte" || k === "recunoscute") && typeof c === "string") {
       // părți despărțite cu „;”: c:<fel>, m:<x>,<z> (mutat, cm), intors
       for (const p of c.split(";")) {
