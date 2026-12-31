@@ -193,6 +193,11 @@ export function deseneazaPlan(T, plan, opt = {}) {
   // biroul: Apple îl dă drept „dulap” jos; dulap de 60–90 cm, lat, cu scaun lângă → birou.
   // scaunul băgat în masă / birou: scos în fața ei, cât să stea lipit de margine
   let obiecte = (plan.obiecte || []).map(o => ({ ...o, t: o.t && o.t.slice() }));
+  // scara văzută de Apple doar ca o placă plată la nivelul podelei = capătul de sus al scării (golul spre parter);
+  // desenată ca gol în podea cu balustradă, la locul și pe direcția măsurate de Apple
+  for (const o of obiecte) if (o.c === "stairs" && !o.felAles && o.d && o.d[1] < 0.25) {
+    o.c = "golscara"; o.d = [Math.max(o.d[0], 0.8), 0.9, Math.max(o.d[2], 0.8)];
+  }
   // ce a recunoscut telefonul din imagine (Apple Vision): îmbină cu ce a dat RoomPlan
   {
     const dist = (a, b) => Math.hypot(a.t[12] - b.t[12], a.t[14] - b.t[14]);
