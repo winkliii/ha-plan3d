@@ -3,7 +3,7 @@
 // de o singură folosință (plan3d/cod) și deschide aplicația pe telefon. Merge și cu un fișier GLB / OBJ (config modele: [{nume, url}]).
 // Config: type: custom:plan3d-card, id: casa, titlu, inaltime: 560, taietura: 80, doar_iconite, fara_comutare, puncte: [{e, m, p:[x,y,z], n}].
 // Punctele se pun din card: „✎ Pune entități” → clic pe plan → alegi entitatea → „Salvează” (scrie în configul tabloului).
-const P3_VER = "0.2.19";
+const P3_VER = "0.2.20";
 const P3_COMUTA = ["light", "switch", "input_boolean", "fan"];
 const P3_DOMENII = ["light", "switch", "input_boolean", "fan", "sensor", "binary_sensor", "climate", "cover", "lock", "media_player", "camera", "valve"];
 const P3_ICON = { light: "mdi:lightbulb", switch: "mdi:toggle-switch-variant", input_boolean: "mdi:toggle-switch-variant", fan: "mdi:fan",
@@ -124,7 +124,8 @@ class Plan3dCard extends HTMLElement {
     r.querySelector(".b-co").onclick = () => this._comutaCorectarea();
     // implicit doar planul măsurat de Apple; recunoașterea din imagine se pornește de mână (Beta)
     this._doarApple = this._c.recunoastere !== true && localStorage.getItem("plan3d_recunoastere") !== "1";
-    this._ruleta = localStorage.getItem("plan3d_ruleta") === "1";
+    // ruleta pornită de la început (cerut 31.12); oprită de mână rămâne oprită
+    this._ruleta = this._c.ruleta !== false && localStorage.getItem("plan3d_ruleta") !== "0";
     const bRu = r.querySelector(".b-ru");
     bRu.classList.toggle("on", this._ruleta);
     bRu.onclick = () => { this._ruleta = !this._ruleta; localStorage.setItem("plan3d_ruleta", this._ruleta ? "1" : "0"); bRu.classList.toggle("on", this._ruleta); this._redesenRp && this._redesenRp(); };
