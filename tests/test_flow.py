@@ -169,6 +169,10 @@ async def test_corrections_saved_and_dropped_by_new_scan(
             {"pereti:0": "balama_invers"},
             {"pereti:0": "v:10:2"},
             {"pereti:0": "intors"},
+            {"obiecte:0": "c:sink;c:bed"},
+            {"obiecte:0": "m:1,2;grinda"},
+            {"nou:0": "o:radiator:1,2,3"},
+            {"nou:x": "o:radiator:1,2,3,4"},
         ),
         start=2,
     ):

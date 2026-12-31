@@ -136,16 +136,6 @@ def clean_plan(raw: Any) -> dict[str, Any]:
     return plan
 
 
-CORRECTIONS = (
-    "grinda",
-    "usa",
-    "fereastra",
-    "gol",
-    "sters",
-    "deschide_invers",
-    "balama_invers",
-    "ambele_invers",
-)
 _VELUX = re.compile(r"v:-?\d{1,4}:-?1")
 _DOOR_FLAGS = re.compile(r"u:(inv|bal|geam)(,(inv|bal|geam)){0,2}")
 _CORR_KEY = re.compile(
@@ -153,42 +143,57 @@ _CORR_KEY = re.compile(
 )
 
 
+_OBJ_PART = re.compile(r"c:[a-zA-Z]{1,20}|m:-?\d{1,5},-?\d{1,5}|intors")
+_NEW_KEY = re.compile(r"nou:\d{1,3}")
+_NEW_VALUE = re.compile(r"o:[a-zA-Z]{1,20}:-?\d{1,5},-?\d{1,5},-?\d{1,5},-?\d{1,3}")
+
+
+def _object_value(value: str) -> bool:
+    """Furniture: "sters", or parts joined by ";" — c:<kind>, m:<x>,<z> (moved, cm), intors (turned around)."""
+    if value == "sters":
+        return True
+    parts = value.split(";")
+    kinds = [p[:2] if p != "intors" else p for p in parts]
+    return (
+        0 < len(parts) <= 3
+        and all(_OBJ_PART.fullmatch(p) for p in parts)
+        and len(set(kinds)) == len(kinds)
+    )
+
+
 def clean_corrections(raw: Any, plan: dict[str, Any]) -> dict[str, str]:
-    """Corrections made in the card: {"pereti:15": "grinda", ...}; keys must point at elements of the plan."""
+    """Corrections made in the card: {"pereti:15": "grinda", ...}; keys must point at elements of the plan.
+
+    "nou:<n>" keys are objects added in the card: "o:<kind>:<x>,<y>,<z>,<angle>" (cm, degrees).
+    """
     if not isinstance(raw, dict) or len(raw) > 500:
         raise PlanError("corecturi greșite")
     out: dict[str, str] = {}
     for key, value in raw.items():
-        is_kind = isinstance(value, str) and re.fullmatch(r"c:[a-zA-Z]{1,20}", value) is not None
-        is_velux = isinstance(value, str) and _VELUX.fullmatch(value) is not None
-        is_door = isinstance(value, str) and _DOOR_FLAGS.fullmatch(value) is not None
-        if (
-            not isinstance(key, str)
-            or not _CORR_KEY.fullmatch(key)
-            or (value not in CORRECTIONS and not is_kind and not is_velux and not is_door)
-        ):
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise PlanError(f"corectură greșită: {key}")
+        if _NEW_KEY.fullmatch(key):
+            if not _NEW_VALUE.fullmatch(value):
+                raise PlanError(f"obiect adăugat greșit: {key}")
+            out[key] = value
+            continue
+        if not _CORR_KEY.fullmatch(key):
             raise PlanError(f"corectură greșită: {key}")
         lista, idx = key.split(":")
         if int(idx) >= len(plan.get(lista) or []):
             raise PlanError(f"nu există elementul {key}")
-        if value == "grinda" and lista != "pereti":
-            raise PlanError("doar un perete poate fi grindă")
-        if value != "sters" and lista in ("geamuri_acoperis", "dulapuri"):
-            raise PlanError(f"{key} se poate doar scoate")
-        if value in ("usa", "fereastra", "gol") and lista in ("pereti", "obiecte"):
+        ok = {
+            "pereti": value in ("grinda", "sters") or _VELUX.fullmatch(value) is not None,
+            "usi": value
+            in ("fereastra", "gol", "sters", "deschide_invers", "balama_invers", "ambele_invers")
+            or _DOOR_FLAGS.fullmatch(value) is not None,
+            "ferestre": value in ("usa", "gol", "sters"),
+            "deschideri": value in ("usa", "fereastra", "sters"),
+            "obiecte": _object_value(value),
+            "geamuri_acoperis": value == "sters",
+            "dulapuri": value == "sters",
+        }.get(lista, False)
+        if not ok:
             raise PlanError(f"{key} nu poate fi {value}")
-        if is_door and lista != "usi":
-            raise PlanError("doar o ușă are geam / sens")
-        if is_velux and lista != "pereti":
-            raise PlanError("geamul de acoperiș se pune pe un perete")
-        if (
-            value in ("deschide_invers", "balama_invers", "ambele_invers", "intors")
-            and lista != "usi"
-        ):
-            raise PlanError("doar o ușă se deschide invers")
-        if value == "intors" and lista != "obiecte":
-            raise PlanError("doar mobila se poate întoarce")
-        if is_kind and lista != "obiecte":
-            raise PlanError("doar mobila își schimbă felul")
         out[key] = value
     return out

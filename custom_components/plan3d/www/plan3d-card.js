@@ -3,7 +3,7 @@
 // de o singură folosință (plan3d/cod) și deschide aplicația pe telefon. Merge și cu un fișier GLB / OBJ (config modele: [{nume, url}]).
 // Config: type: custom:plan3d-card, id: casa, titlu, inaltime: 560, taietura: 80, doar_iconite, fara_comutare, puncte: [{e, m, p:[x,y,z], n}].
 // Punctele se pun din card: „✎ Pune entități” → clic pe plan → alegi entitatea → „Salvează” (scrie în configul tabloului).
-const P3_VER = "0.2.2";
+const P3_VER = "0.2.3";
 const P3_COMUTA = ["light", "switch", "input_boolean", "fan"];
 const P3_DOMENII = ["light", "switch", "input_boolean", "fan", "sensor", "binary_sensor", "climate", "cover", "lock", "media_player", "camera", "valve"];
 const P3_ICON = { light: "mdi:lightbulb", switch: "mdi:toggle-switch-variant", input_boolean: "mdi:toggle-switch-variant", fan: "mdi:fan",
@@ -143,7 +143,8 @@ class Plan3dCard extends HTMLElement {
       const lib = this._c.lib || "/plan3d_static/plan3d-three.js";
       const T = await import(this._abs(lib) + (lib.includes("?") ? "" : "?v=" + P3_VER));
       this._T = T;
-      this._desen = (await import(this._abs("/plan3d_static/plan3d-desen.js") + "?v=" + P3_VER)).deseneazaPlan;
+      const modDesen = await import(this._abs("/plan3d_static/plan3d-desen.js") + "?v=" + P3_VER);
+      this._desen = modDesen.deseneazaPlan; this._MARIMI = modDesen.MARIMI_NOI;
     } catch (e) {
       this._msg.innerHTML = "<div>" + (`Nu găsesc biblioteca 3D (<code>${this._esc(this._c.lib || "/plan3d_static/plan3d-three.js")}</code>).<br>${this._esc(e.message || e)}`) + "</div>";
       return;
@@ -498,7 +499,11 @@ class Plan3dCard extends HTMLElement {
       const m = new T.Vector2(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
       const ray = new T.Raycaster(); ray.setFromCamera(m, this._cam);
       const hit = ray.intersectObject(this._obiect, true).find(x => this._planRp || this._taie >= 100 || x.point.y <= this._plan.constant + 0.001);
-      if (this._corect) { if (hit) this._fereastraCorectura(hit.object, hit.point); else this._inchideFereastra(); return; }
+      if (this._corect) {
+        if (hit && this._asteaptaLoc) { const f = this._asteaptaLoc; this._asteaptaLoc = null; f(hit.point); return; }
+        if (hit) this._fereastraCorectura(hit.object, hit.point); else this._inchideFereastra();
+        return;
+      }
       if (!hit) return;
       const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new T.Vector3(0, 1, 0);
       const pt = hit.point.clone().addScaledVector(n, 0.08);
@@ -582,7 +587,8 @@ class Plan3dCard extends HTMLElement {
     b.classList.toggle("ed-on", this._corect);
     b.textContent = this._corect ? "🛠 Atinge ce e greșit… (gata)" : "🛠 Corectează planul";
     this._inchideFereastra();
-    if (this._corect) this._spune("Atinge peretele, ușa, geamul sau mobila desenate greșit.");
+    this._asteaptaLoc = null;
+    if (this._corect) this._spune("Atinge ce e greșit — sau podeaua / peretele ca să pui un calorifer, un dulap în perete, un birou…");
   }
 
   _spune(t) {
@@ -592,24 +598,78 @@ class Plan3dCard extends HTMLElement {
     clearTimeout(this._tNota); this._tNota = setTimeout(() => { n.hidden = true; }, 3500);
   }
 
+  // punctul atins, în coordonatele planului; jos = podeaua
+  _inPlan(punct) {
+    const p = this._loc ? this._loc.worldToLocal(punct.clone()) : punct.clone();
+    const ps = (this._planRp.pereti || []).filter(w => w.t && w.d);
+    const jos = ps.length ? Math.min(...ps.map(w => w.t[13] - w.d[1] / 2)) : 0;
+    return { p, jos };
+  }
+
+  // obiect pus de mână: lipit cu spatele de cel mai apropiat perete (dacă e la sub 1 m), cu fața spre cameră
+  _valoareObiectNou(fel, punct, unghiVechi) {
+    const T = this._T, { p, jos } = this._inPlan(punct);
+    const LIPIT = ["radiator", "storage", "builtin", "sink", "toilet", "washerDryer", "television", "desk", "bed", "sofa", "basket", "refrigerator", "stove", "bathtub"];
+    const d = (this._MARIMI || {})[fel] || [0.8, 0.8, 0.5];
+    let x = p.x, z = p.z, a = unghiVechi ?? 0, best = Infinity;
+    for (const w of this._planRp.pereti || []) {
+      if (!w.t || !w.d) continue;
+      const m = new T.Matrix4().fromArray(w.t), c = new T.Vector3().setFromMatrixPosition(m);
+      const ax = new T.Vector3().setFromMatrixColumn(m, 0).normalize(), n = new T.Vector3().setFromMatrixColumn(m, 2).normalize();
+      const v = new T.Vector3(p.x - c.x, 0, p.z - c.z), al = v.dot(ax), dist = v.dot(n);
+      if (Math.abs(al) > w.d[0] / 2 + 0.2 || Math.abs(dist) >= best) continue;
+      best = Math.abs(dist);
+      const sg = dist >= 0 ? 1 : -1, nn = n.clone().multiplyScalar(sg);
+      if (unghiVechi == null) a = Math.atan2(nn.x, nn.z) * 180 / Math.PI;
+      if (LIPIT.includes(fel) && best < 1.0) {
+        const q = c.clone().addScaledVector(ax, al).addScaledVector(nn, (w.d[2] || 0.1) / 2 + d[2] / 2 + 0.01);
+        x = q.x; z = q.z;
+      }
+    }
+    // pe podea, afară de monitor / plantă puse pe ceva (atunci la înălțimea atinsă)
+    const y = ["monitor", "plant"].includes(fel) && p.y - jos > 0.3 ? p.y : jos;
+    return `o:${fel}:${Math.round(x * 100)},${Math.round(y * 100)},${Math.round(z * 100)},${Math.round(((a % 360) + 360) % 360)}`;
+  }
+
+  _fereastraAdauga(punct) {
+    this._inchideFereastra();
+    const FELURI = { radiator: "Calorifer", builtin: "Dulap încorporat în perete", storage: "Dulap / comodă", sink: "Chiuvetă", desk: "Birou",
+      monitor: "Monitor", chair: "Scaun", table: "Masă", bed: "Pat", sofa: "Canapea", television: "Televizor", toilet: "WC", bathtub: "Cadă / duș",
+      washerDryer: "Mașină de spălat", basket: "Coș de rufe", refrigerator: "Frigider", stove: "Aragaz", plant: "Plantă" };
+    const f = document.createElement("div");
+    f.className = "ed";
+    f.innerHTML = `<b>＋ Ce pun aici?</b><div class="ls">${Object.entries(FELURI).map(([k, t]) => `<div data-k="${k}">• ${this._esc(t)}</div>`).join("")}</div>
+      <div class="bt"><button class="nu">Închide</button></div>`;
+    this._sc.appendChild(f);
+    f.querySelector(".nu").onclick = () => this._inchideFereastra();
+    f.querySelectorAll("[data-k]").forEach(d => d.onclick = async () => {
+      const cor = Object.assign({}, this._planRp.corectii || {});
+      let i = 0; while (cor["nou:" + i]) i++;
+      cor["nou:" + i] = this._valoareObiectNou(d.dataset.k, punct);
+      this._inchideFereastra();
+      await this._salveazaCorecturile(cor);
+    });
+  }
+
   _fereastraCorectura(obj, punct) {
     let o = obj; while (o && !o.userData.el) o = o.parent;
     const el = o && o.userData.el;
-    if (!el) { this._inchideFereastra(); return; }
+    if (!el) { this._fereastraAdauga(punct); return; }
+    if (el.startsWith("nou:")) { this._fereastraNouPus(el); return; }
     const [lista] = el.split(":");
     const cor = (this._planRp && this._planRp.corectii) || {};
     const acum = cor[el];
     const NUME = { pereti: "Perete", usi: "Ușă", ferestre: "Geam", deschideri: "Gol (trecere)", obiecte: "Mobilă",
       geamuri_acoperis: "Geam de acoperiș", dulapuri: "Dulap în perete" };
     const OPT = {
-      pereti: [["grinda", "E doar o grindă (sus)"], ["velux", "Deasupra, aici, e un geam de acoperiș (Velux)"], ["sters", "Nu e perete — scoate-l"]],
+      pereti: [["adauga", "＋ Pune aici un obiect (calorifer, dulap în perete…)"], ["grinda", "E doar o grindă (sus)"], ["velux", "Deasupra, aici, e un geam de acoperiș (Velux)"], ["sters", "Nu e perete — scoate-l"]],
       usi: [["f:geam", "Ușă cu geam"], ["f:inv", "Se deschide în partea cealaltă"], ["f:bal", "Balamaua e pe partea cealaltă"],
         ["fereastra", "E geam (fereastră)"], ["gol", "E gol, fără ușă"], ["sters", "Scoate-o"]],
       ferestre: [["usa", "E ușă"], ["gol", "E gol, fără geam"], ["sters", "Scoate-l"]],
       deschideri: [["usa", "E ușă"], ["fereastra", "E geam"], ["sters", "Scoate-l"]],
       geamuri_acoperis: [["sters", "Nu e acolo — scoate-l"]],
       dulapuri: [["sters", "Nu e acolo — scoate-l"]],
-      obiecte: [["sters", "Nu e acolo — scoate-o"], ["intors", "E întors (fața / ușile pe partea cealaltă)"], ...Object.entries({ storage: "dulap / raft", bed: "pat", table: "masă", chair: "scaun", sofa: "canapea",
+      obiecte: [["muta", "✥ Mută — atinge apoi locul unde e de fapt"], ["sters", "Nu e acolo — scoate-o"], ["intors", "E întors (fața / ușile pe partea cealaltă)"], ...Object.entries({ storage: "dulap / raft", bed: "pat", table: "masă", chair: "scaun", sofa: "canapea",
         television: "televizor", toilet: "WC", sink: "chiuvetă", bathtub: "cadă / duș", washerDryer: "mașină de spălat", refrigerator: "frigider",
         stove: "aragaz", radiator: "calorifer", basket: "coș de rufe", plant: "plantă", desk: "birou", monitor: "monitor" }).map(([k, t]) => ["c:" + k, "E de fapt: " + t])],
     }[lista] || [];
@@ -622,7 +682,8 @@ class Plan3dCard extends HTMLElement {
       const RO = { storage: "dulap / raft", bed: "pat", table: "masă", chair: "scaun", sofa: "canapea", television: "televizor", toilet: "WC", sink: "chiuvetă",
         bathtub: "cadă", refrigerator: "frigider", stove: "aragaz", oven: "cuptor", washerDryer: "mașină de spălat", dishwasher: "mașină de vase", stairs: "scări",
         fireplace: "șemineu", radiator: "calorifer", basket: "coș de rufe", plant: "plantă", desk: "birou", monitor: "monitor" };
-      const cc = typeof cor[el] === "string" && cor[el].startsWith("c:") ? cor[el].slice(2) : c;
+      const pc = typeof cor[el] === "string" ? cor[el].split(";").find(p => p.startsWith("c:")) : null;
+      const cc = pc ? pc.slice(2) : c;
       fel = RO[cc] || cc || "";
     }
     this._inchideFereastra();
@@ -631,7 +692,8 @@ class Plan3dCard extends HTMLElement {
     f.innerHTML = `<b>🛠 ${NUME[lista] || "Element"}${fel ? " (" + this._esc(fel) + ")" : ""}</b>
       <div class="ls">${OPT.map(([k, t]) => {
         // la uși: bifele (cu geam, sens, balama) se pot combina — valoarea „u:geam,inv”
-        const pus = k.startsWith("f:") ? steaguri.includes(k.slice(2)) : acum === k;
+        const pus = k.startsWith("f:") ? steaguri.includes(k.slice(2))
+          : lista === "obiecte" && typeof acum === "string" && k !== "sters" ? acum.split(";").includes(k) : acum === k;
         return `<div data-k="${k}" class="${pus ? "on" : ""}">${k.startsWith("f:") ? (pus ? "☑" : "☐") : (pus ? "✔" : "•")} ${this._esc(t)}</div>`;
       }).join("")}
       ${acum ? `<div data-k="">↺ ${String(acum).startsWith("v:") ? "Scoate geamul de acoperiș" : "Cum a fost scanat"}</div>` : ""}</div>
@@ -646,6 +708,24 @@ class Plan3dCard extends HTMLElement {
         s.has(x) ? s.delete(x) : s.add(x);
         k = s.size ? "u:" + ["geam", "inv", "bal"].filter(y => s.has(y)).join(",") : "";
       }
+      if (k === "adauga") { this._inchideFereastra(); this._fereastraAdauga(punct); return; }
+      if (lista === "obiecte" && k && k !== "sters") {
+        // părțile mobilei se adună: c:<fel>; m:<x>,<z>; intors
+        const parti = new Map(String(acum && acum !== "sters" ? acum : "").split(";").filter(Boolean).map(p => [p === "intors" ? "intors" : p.slice(0, 2), p]));
+        if (k === "muta") {
+          this._inchideFereastra();
+          this._spune("Atinge pe plan locul unde e de fapt.");
+          this._asteaptaLoc = async pt => {
+            const { p } = this._inPlan(pt);
+            parti.set("m:", `m:${Math.round(p.x * 100)},${Math.round(p.z * 100)}`);
+            await this._salveazaCorecturile(Object.assign({}, cor, { [el]: [...parti.values()].join(";") }));
+          };
+          return;
+        }
+        if (k === "intors") parti.has("intors") ? parti.delete("intors") : parti.set("intors", "intors");
+        else parti.set("c:", k);
+        k = [...parti.values()].join(";");
+      }
       if (k === "velux") {
         // locul atins pe perete: cât de departe de mijlocul peretelui și din ce parte (în coordonatele planului)
         const T = this._T, i = +el.split(":")[1], w = (this._planRp.pereti || [])[i];
@@ -658,6 +738,31 @@ class Plan3dCard extends HTMLElement {
       }
       if (k) nou[el] = k; else delete nou[el];
       this._inchideFereastra();
+      await this._salveazaCorecturile(nou);
+    });
+  }
+
+  // obiect pus de mână: scoate, mută, întoarce
+  _fereastraNouPus(el) {
+    this._inchideFereastra();
+    const cor = this._planRp.corectii || {}, v = cor[el] || "", [, fel, nr] = v.split(":"), a = +(nr || "").split(",")[3] || 0;
+    const f = document.createElement("div");
+    f.className = "ed";
+    f.innerHTML = `<b>🛠 Pus de tine (${this._esc(fel || "")})</b><div class="ls">
+      <div data-k="muta">✥ Mută — atinge apoi locul nou</div><div data-k="intors">↻ Întoarce-l</div><div data-k="sters">• Scoate-l</div></div>
+      <div class="bt"><button class="nu">Închide</button></div>`;
+    this._sc.appendChild(f);
+    f.querySelector(".nu").onclick = () => this._inchideFereastra();
+    f.querySelectorAll("[data-k]").forEach(d => d.onclick = async () => {
+      const nou = Object.assign({}, cor), k = d.dataset.k;
+      this._inchideFereastra();
+      if (k === "sters") delete nou[el];
+      if (k === "intors") { const p = nr.split(","); p[3] = String((a + 180) % 360); nou[el] = `o:${fel}:${p.join(",")}`; }
+      if (k === "muta") {
+        this._spune("Atinge pe plan locul nou.");
+        this._asteaptaLoc = async pt => { await this._salveazaCorecturile(Object.assign({}, cor, { [el]: this._valoareObiectNou(fel, pt) })); };
+        return;
+      }
       await this._salveazaCorecturile(nou);
     });
   }

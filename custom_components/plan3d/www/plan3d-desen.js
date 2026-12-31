@@ -299,6 +299,7 @@ function usa(T, rad, M, loc, w, y0, y1, gros, deschisa, S, bal, geam) {
 // fata = +1 dacă partea din față e spre +z (spatele lipit de perete la -z), -1 invers.
 function mobila(T, M, cat, d, fata, a = []) {
   const are = x => a.some(v => String(v).toLowerCase().includes(x.toLowerCase()));
+  if (cat === "builtin") cat = "storage"; // dulap încorporat în perete
   const g = new T.Group();
   const [w, h, l] = [Math.max(d[0], 0.05), Math.max(d[1], 0.05), Math.max(d[2], 0.03)];
   const jos = -h / 2;
@@ -635,8 +636,15 @@ export function aplicaCorectiile(plan) {
       const f = c.slice(2).split(",");
       x.inv = f.includes("inv"); x.bal = f.includes("bal"); x.geam = f.includes("geam");
     }
-    if (k === "obiecte" && typeof c === "string" && c.startsWith("c:")) { x.c = c.slice(2); P.obiecte.push(x); continue; }
-    if (k === "obiecte" && c === "intors") { x.intors = true; P.obiecte.push(x); continue; }
+    if (k === "obiecte" && typeof c === "string") {
+      // părți despărțite cu „;”: c:<fel>, m:<x>,<z> (mutat, cm), intors
+      for (const p of c.split(";")) {
+        if (p.startsWith("c:")) x.c = p.slice(2);
+        else if (p === "intors") x.intors = true;
+        else if (p.startsWith("m:") && x.t) { const [mx, mz] = p.slice(2).split(",").map(Number); x.t = x.t.slice(); x.t[12] = mx / 100; x.t[14] = mz / 100; }
+      }
+      P.obiecte.push(x); continue;
+    }
     if (unde[c] && k !== "obiecte") {
       if (c === "usa" && k !== "usi" && x.t && x.d) {
         // geam / gol făcut ușă: pornește de la podea
@@ -647,7 +655,29 @@ export function aplicaCorectiile(plan) {
     }
     P[k].push(x);
   }
+  // obiectele puse din card: „nou:<n>” = „o:<fel>:<x>,<y jos>,<z>,<unghi>” (cm, grade)
+  for (const [k, v] of Object.entries(cor)) {
+    if (!k.startsWith("nou:") || typeof v !== "string" || !v.startsWith("o:")) continue;
+    const [, fel, nr] = v.split(":"), [x, y, z, a] = (nr || "").split(",").map(Number);
+    if (![x, y, z, a].every(isFinite)) continue;
+    const d = MARIMI_NOI[fel] || [0.8, 0.8, 0.5], u = a * Math.PI / 180;
+    const m = new Matrix4Simplu(u, x / 100, y / 100 + d[1] / 2, z / 100);
+    P.obiecte.push({ t: m, d, c: fel, el: k, nou: true });
+  }
   return P;
+}
+
+// lățime x, înălțime y, adâncime z (m) pentru obiectele puse de mână
+export const MARIMI_NOI = {
+  radiator: [1.0, 0.6, 0.1], sink: [0.6, 0.85, 0.45], desk: [1.4, 0.75, 0.7], monitor: [0.6, 0.45, 0.2], storage: [1.0, 2.0, 0.6],
+  builtin: [1.2, 2.4, 0.6], chair: [0.5, 0.9, 0.5], bed: [1.6, 0.5, 2.0], table: [1.2, 0.75, 0.8], toilet: [0.4, 0.8, 0.65],
+  basket: [0.45, 0.6, 0.35], plant: [0.4, 1.0, 0.4], television: [1.2, 0.7, 0.1], washerDryer: [0.6, 0.85, 0.6], sofa: [2.0, 0.85, 0.9],
+  bathtub: [1.7, 0.55, 0.75], refrigerator: [0.6, 1.8, 0.65], stove: [0.6, 0.85, 0.6],
+};
+// rotire în jurul lui y cu unghiul u + mutare, ca listă de 16 numere (ordinea coloanelor, ca la RoomPlan)
+function Matrix4Simplu(u, x, y, z) {
+  const c = Math.cos(u), s = Math.sin(u);
+  return [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, x, y, z, 1];
 }
 
 // conturul unui perete tăiat la înălțimea y (Sutherland–Hodgman pe semiplanul y <= sus)
