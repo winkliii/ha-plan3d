@@ -102,6 +102,14 @@ def clean_plan(raw: Any) -> dict[str, Any]:
                 el["n"] = max(0, min(item["n"], 9999))
             if key == "usi" and item.get("deschisa") is True:
                 el["deschisa"] = True
+            if key == "usi":
+                # seen by LiDAR on the open leaf: side it opens to (±1 along the door's z), hinge side (±1 along x), leaf width
+                for k in ("sens", "balama"):
+                    if item.get(k) in (-1, 1):
+                        el[k] = item[k]
+                f = item.get("foaie")
+                if isinstance(f, int | float) and not isinstance(f, bool) and 0.4 <= f <= 1.5:
+                    el["foaie"] = round(float(f), 3)
             out.append(el)
         plan[key] = out
     rooms = raw.get("camere") or []

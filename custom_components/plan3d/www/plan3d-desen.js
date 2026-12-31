@@ -160,7 +160,15 @@ export function deseneazaPlan(T, plan, opt = {}) {
       const loc = new T.Matrix4().copy(w.m).multiply(new T.Matrix4().makeTranslation((o.a + o.b) / 2, 0, 0));
       const n0 = continut.children.length;
       if (o.g.fel === "fereastra") fereastra(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros);
-      if (o.g.fel === "usa") usa(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros, o.g.deschisa, spreCamera(o.g) * (o.g.inv ? -1 : 1) * (new T.Vector3().setFromMatrixColumn(o.g.m, 2).dot(new T.Vector3().setFromMatrixColumn(w.m, 2)) < 0 ? -1 : 1), o.g.bal, o.g.geam ?? parteaUsii(o.g).afara);
+      if (o.g.fel === "usa") {
+        // ușa față de perete: axele ei pot fi întoarse față de ale peretelui
+        const semnZ = new T.Vector3().setFromMatrixColumn(o.g.m, 2).dot(new T.Vector3().setFromMatrixColumn(w.m, 2)) < 0 ? -1 : 1;
+        const semnX = new T.Vector3().setFromMatrixColumn(o.g.m, 0).dot(new T.Vector3().setFromMatrixColumn(w.m, 0)) < 0 ? -1 : 1;
+        // văzută de LiDAR (foaia deschisă) bate regulile; corectura din card (inv / bal) o întoarce oricum
+        const S = (o.g.sens ? o.g.sens : spreCamera(o.g)) * semnZ * (o.g.inv ? -1 : 1);
+        const bal = (o.g.balama ? o.g.balama * semnX > 0 : false) !== !!o.g.bal;
+        usa(T, continut, M, loc, o.b - o.a, o.jos, Math.min(o.sus, susTaiat), gros, o.g.deschisa, S, bal, o.g.geam ?? parteaUsii(o.g).afara, o.g.foaie);
+      }
       continut.children.slice(n0).forEach(ch => eticheta(ch, o.g.el));
     }
     if (x < L / 2 && !contur) bucata(x, L / 2, -H / 2, H / 2);
@@ -382,7 +390,7 @@ function fereastra(T, rad, M, loc, w, y0, y1, gros) {
   rad.add(g);
 }
 
-function usa(T, rad, M, loc, w, y0, y1, gros, deschisa, S, bal, geam) {
+function usa(T, rad, M, loc, w, y0, y1, gros, deschisa, S, bal, geam, foaie) {
   if (y1 - y0 < 0.02) return;
   const g = new T.Group(); g.matrixAutoUpdate = false; g.matrix.copy(loc);
   const h = y1 - y0, f = 0.05, toc = M(C.toc, { roughness: 0.5 });
@@ -390,7 +398,14 @@ function usa(T, rad, M, loc, w, y0, y1, gros, deschisa, S, bal, geam) {
   piesa(T, g, new T.BoxGeometry(f, h, gros + 0.02), toc, w / 2 - f / 2, (y0 + y1) / 2, 0);
   // foaia ușii: S = partea în care se deschide (±z în cadrul peretelui), balamaua în stânga (sx = 1) sau dreapta (-1).
   // Pivotul stă pe fața peretelui dinspre S; deschisă, foaia se rotește spre S (x → S·z).
-  const lat = w - 2 * f, sx = bal ? -1 : 1;
+  const sx = bal ? -1 : 1;
+  // gol mai lat decât o ușă (RoomPlan unește uneori ușa cu ce e lângă ea): foaia are lățimea ei, restul rămâne perete
+  const lat = Math.min(w - 2 * f, foaie || (w > 1.25 ? 0.9 : w - 2 * f));
+  if (w - 2 * f - lat > 0.05) {
+    const rest = w - 2 * f - lat;
+    piesa(T, g, new T.BoxGeometry(rest, h, gros), M(C.perete, { roughness: 0.9 }), -sx * (w / 2 - f - rest / 2), (y0 + y1) / 2, 0);
+    piesa(T, g, new T.BoxGeometry(f, h, gros + 0.02), toc, -sx * (w / 2 - f - rest - f / 2), (y0 + y1) / 2, 0);
+  }
   const piv = new T.Group(); piv.position.set(sx * (-w / 2 + f), 0, S * gros / 2); g.add(piv);
   piv.rotation.y = deschisa ? -S * sx * Math.PI * 0.42 : 0;
   const zf = deschisa ? S * 0.02 : -S * gros / 2, hy = (y0 + y1) / 2;
@@ -773,7 +788,9 @@ export function aplicaCorectiile(plan) {
   const P = Object.assign({}, plan || {});
   const cor = (plan && plan.corectii) || {};
   const toate = {};
-  for (const k of LISTE_EL) toate[k] = (P[k] || []).map((x, i) => Object.assign({}, x, { el: k + ":" + i }));
+  // până la aplicația 0.3.1, ce găsea telefonul (LiDAR, recunoaștere) venea în alte coordonate decât planul → nu se desenează
+  const aliniat = !!(P.diag && Array.isArray(P.diag.aliniere));
+  for (const k of LISTE_EL) toate[k] = (!aliniat && ["recunoscute", "geamuri_acoperis", "dulapuri"].includes(k) ? [] : (P[k] || [])).map((x, i) => Object.assign({}, x, { el: k + ":" + i }));
   const unde = { usa: "usi", fereastra: "ferestre", gol: "deschideri" };
   const jos = Math.min(...(P.pereti || []).filter(w => w.t && w.d).map(w => w.t[13] - w.d[1] / 2), 0);
   for (const k of LISTE_EL) P[k] = [];

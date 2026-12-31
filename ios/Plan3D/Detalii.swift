@@ -9,6 +9,8 @@ struct Gasite {
     var dulapuri: [[String: Any]] = []
     /// Stair holes: the steps going down, seen below the floor level ({"c": "golscara", "t", "d"}).
     var scari: [[String: Any]] = []
+    /// Door leaves seen by LiDAR (door-classified patches, upright, door-sized): an open leaf says where the door opens.
+    var foi: [[String: Any]] = []
     /// What the phone saw, sent with the plan to check the detection on real data.
     var plase = 0, clasificate = 0, fete = 0, feteGeam = 0, feteUsa = 0
 }
@@ -72,6 +74,9 @@ enum Detalii {
         for g in grupuri(geam) where g.a >= 0.12 { if let o = cutie(g.f, minW: 0.3, minH: 0.3) { out.geamuri.append(o) } }
         for g in grupuri(usa) where g.a >= 0.5 { if let o = cutie(g.f, minW: 0.4, minH: 1.0) { out.dulapuri.append(o) } }
         if let o = golScara(suseste) { out.scari.append(o) }
+        for g in grupuri(usa) where g.a >= 0.3 {
+            if let o = cutie(g.f, minW: 0.35, minH: 1.3), let d = o["d"] as? [Double], d[0] <= 1.3 { out.foi.append(o) }
+        }
         return out
     }
 
