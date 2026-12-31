@@ -70,7 +70,7 @@ struct EcranPlan: View {
     let usdz: URL?
     let titlu: String
     @State private var ar = false
-    @AppStorage("ruleta") private var ruleta = false
+    @AppStorage("ruleta2") private var ruleta = true   // măsurătorile pornite de la început
     @Environment(\.dismiss) private var inchide
 
     var body: some View {

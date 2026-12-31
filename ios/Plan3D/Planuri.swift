@@ -44,6 +44,21 @@ enum Planuri {
         return usdz
     }
 
+    /// Plans saved before 0.5.1 have only the 3D model and Apple's data: rebuild the Home Assistant-style plan
+    /// from Apple's data (the rooms keep the order; names become „Camera N”) and keep it next to them.
+    static func refaDesen(_ p: Plan) async -> [String: Any]? {
+        if let d = p.desen { return d }
+        let json = p.url.deletingPathExtension().appendingPathExtension("json")
+        guard let date = try? Data(contentsOf: json), let s = try? JSONDecoder().decode(CapturedStructure.self, from: date),
+              !s.rooms.isEmpty else { return nil }
+        let camere = s.rooms.enumerated().map { CameraScanata(nume: "Camera \($0.offset + 1)", camera: $0.element) }
+        guard let desen = try? await Export.plan(camere) else { return nil }
+        if let d = try? JSONSerialization.data(withJSONObject: desen) {
+            try? d.write(to: p.url.deletingPathExtension().appendingPathExtension("plan3d.json"))
+        }
+        return desen
+    }
+
     static func sterge(_ p: Plan) {
         try? FileManager.default.removeItem(at: p.url)
         try? FileManager.default.removeItem(at: p.url.deletingPathExtension().appendingPathExtension("json"))
@@ -76,6 +91,8 @@ struct Vizualizare: UIViewControllerRepresentable {
 struct EcranPlanuri: View {
     @State private var planuri = Planuri.toate()
     @State private var deschis: Planuri.Plan?
+    @State private var desen: [String: Any]?
+    @State private var refac = false
 
     var body: some View {
         List {
@@ -83,7 +100,14 @@ struct EcranPlanuri: View {
                 Text("Încă niciun plan salvat. După ce scanezi camerele, apasă „Vezi planul 3D”.").foregroundStyle(.secondary)
             }
             ForEach(planuri) { p in
-                Button { deschis = p } label: {
+                Button {
+                    Task {
+                        refac = true
+                        desen = await Planuri.refaDesen(p)
+                        refac = false
+                        deschis = p
+                    }
+                } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Label(p.nume, systemImage: "cube.transparent")
                         Text(p.data.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
@@ -95,8 +119,9 @@ struct EcranPlanuri: View {
         }
         .navigationTitle("Planurile mele")
         .onAppear { planuri = Planuri.toate() }
+        .overlay { if refac { ProgressView("Se pregătește planul…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
         .fullScreenCover(item: $deschis) { p in
-            if let d = p.desen { EcranPlan(plan: d, usdz: p.url, titlu: p.nume) } else { Vizualizare(url: p.url).ignoresSafeArea() }
+            if let d = desen { EcranPlan(plan: d, usdz: p.url, titlu: p.nume) } else { Vizualizare(url: p.url).ignoresSafeArea() }
         }
     }
 }
