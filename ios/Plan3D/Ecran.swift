@@ -6,6 +6,8 @@ struct Ecran: View {
     @State private var opreste = false
     @State private var procesez = false
     @State private var numeCamera = ""
+    @State private var numeEtaj = ""
+    @State private var cerNumeEtaj = false
 
     var body: some View {
         NavigationStack {
@@ -13,14 +15,31 @@ struct Ecran: View {
                 if !Stare.areLidar {
                     Mesaj(icon: "exclamationmark.triangle", titlu: "Telefonul nu are LiDAR",
                           text: "Scanarea camerelor merge doar pe iPhone Pro / Pro Max (12 Pro sau mai nou) sau iPad Pro.")
-                } else if s.cerere == nil {
-                    Mesaj(icon: "house.and.flag", titlu: "Plan 3D",
-                          text: "Deschide Home Assistant pe telefon, la cardul Plan 3D, și apasă 📱 Scanează. Aplicația se deschide singură pe etajul ales.")
+                } else if s.cerere == nil && s.local == nil {
+                    acasa
                 } else {
                     lista
                 }
             }
-            .navigationTitle(s.cerere?.nume ?? "Plan 3D")
+            .navigationTitle(s.local ?? s.cerere?.nume ?? "Plan 3D")
+            .toolbar {
+                if s.cerere != nil || s.local != nil {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Închide") { s.inchideEtajul() }.disabled(s.pas == .trimit || s.salvez)
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink { EcranDespre() } label: { Image(systemName: "gearshape") }
+                }
+            }
+        }
+        .sheet(isPresented: Binding(get: { s.planDeschis != nil }, set: { if !$0 { s.planDeschis = nil } })) {
+            if let u = s.planDeschis { Vizualizare(url: u).ignoresSafeArea() }
+        }
+        .alert("Cum se numește casa sau etajul?", isPresented: $cerNumeEtaj) {
+            TextField("Casa mea, Parter, Etaj…", text: $numeEtaj)
+            Button("Începe") { s.incepeLocal(numeEtaj); numeEtaj = "" }
+            Button("Renunță", role: .cancel) {}
         }
         .fullScreenCover(isPresented: $scanez) { ecranScanare }
         .alert("Cum se numește camera?", isPresented: Binding(get: { s.deNumit != nil }, set: { _ in })) {
@@ -67,13 +86,24 @@ struct Ecran: View {
                 }
                 .onDelete { s.sterge($0) }
             }
+            if !s.camere.isEmpty {
+                Section {
+                    Button { Task { await s.vedePlanul() } } label: {
+                        if s.salvez { ProgressView("Se construiește planul 3D…") }
+                        else { Label("Vezi planul 3D (și salvează-l pe telefon)", systemImage: "cube.transparent") }
+                    }
+                    .disabled(s.salvez || s.pas == .trimit)
+                } footer: {
+                    Text("Planul se rotește cu degetul și se poate pune în cameră (AR). Cu butonul de trimitere îl salvezi în Fișiere sau îl trimiți ca model 3D (USDZ).")
+                }
+            }
             if s.pas == .gata || s.pas == .trimit || (s.camere.count > 0 && !isTrimis) {
                 Section {
                     Button { opreste = false; procesez = false; scanez = true } label: {
                         Label(s.camere.isEmpty ? "Scanează prima cameră" : "Scanează încă o cameră", systemImage: "camera.viewfinder")
                     }
                     .disabled(s.pas == .trimit)
-                    if !s.camere.isEmpty {
+                    if !s.camere.isEmpty && s.cerere != nil {
                         Button { Task { await s.trimite() } } label: {
                             if s.pas == .trimit { ProgressView("Se construiește planul și se trimite…") }
                             else { Label("Gata, trimite în Home Assistant", systemImage: "paperplane.fill") }
@@ -83,6 +113,31 @@ struct Ecran: View {
                 } footer: {
                     Text("Mergi încet de-a lungul pereților, cu telefonul la înălțimea pieptului, și îndreaptă-l în fiecare colț, sus și jos. Ușile de dulap deschide-le o clipă. Treci prin ușă spre camera următoare: aplicația le leagă singură. Dacă la o cameră lipsește ceva, șterge-o (glisează spre stânga) și scaneaz-o din nou.")
                 }
+            }
+        }
+    }
+
+    private var acasa: some View {
+        List {
+            Section {
+                VStack(spacing: 12) {
+                    Image(systemName: "house.and.flag").font(.system(size: 50)).foregroundStyle(.tint)
+                    Text("Planul 3D al casei tale").font(.title2.bold())
+                    Text("Scanează camerele pe rând cu LiDAR-ul telefonului. Aplicația le leagă într-un plan 3D pe care îl vezi, îl pui în cameră (AR) și îl trimiți ca fișier.")
+                        .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                Button { cerNumeEtaj = true } label: {
+                    Label("Scanează o casă sau un etaj", systemImage: "camera.viewfinder").font(.headline)
+                }
+            }
+            Section {
+                NavigationLink { EcranPlanuri() } label: { Label("Planurile mele", systemImage: "cube.transparent") }
+            }
+            Section("Home Assistant") {
+                Text("Ai Home Assistant? Cu integrarea gratuită Plan 3D, planul apare într-un card, cu lumini și termostate puse pe el. Deschide cardul Plan 3D pe telefon și apasă 📱 Scanează: aplicația se deschide singură pe etajul ales.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
         }
     }

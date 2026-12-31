@@ -22,6 +22,10 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Planul scanat se trimite la Home Assistant-ul tău din rețeaua de acasă.</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
 		<string>arkit</string>

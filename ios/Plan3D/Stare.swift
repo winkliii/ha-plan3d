@@ -21,6 +21,12 @@ final class Stare: ObservableObject {
     /// The room just scanned, waiting for the LiDAR detail pass (roof windows, built-in wardrobes).
     @Published var laDetalii: CapturedRoom?
     @Published var gasiteAcum = Gasite()
+    /// Scanning without Home Assistant: the floor's name (the plan stays on the phone, as a 3D model).
+    @Published var local: String?
+    @Published var planDeschis: URL?
+    @Published var salvez = false
+    /// Object recognition on the camera picture (Settings → Beta); off by default.
+    static var cuRecunoastere: Bool { UserDefaults.standard.bool(forKey: "recunoastereBeta") }
     private var gasitePentru: Gasite?
 
     /// One AR session for all rooms of a floor: the rooms stay in the same coordinates.
@@ -35,16 +41,50 @@ final class Stare: ObservableObject {
             pas = .eroare("Legătura nu e bună. Deschide-o din nou din Home Assistant (cardul Plan 3D → 📱 Scanează).")
             return
         }
-        if c != cerere {
-            camere = []
-            recunoastere.opreste()
-            sesiune.pause()
-            sesiune = ARSession()
-            recunoastere = Recunoastere(sesiune: sesiune)
-        }
-        recunoastere.porneste()
+        if c != cerere || local != nil { sesiuneNoua() }
+        local = nil
+        if Self.cuRecunoastere { recunoastere.porneste() }
         cerere = c
         Task { await verifica() }
+    }
+
+    private func sesiuneNoua() {
+        camere = []
+        recunoastere.opreste()
+        sesiune.pause()
+        sesiune = ARSession()
+        recunoastere = Recunoastere(sesiune: sesiune)
+    }
+
+    /// A new floor scanned only for the phone (no Home Assistant).
+    func incepeLocal(_ nume: String) {
+        sesiuneNoua()
+        cerere = nil
+        let n = nume.trimmingCharacters(in: .whitespaces)
+        local = n.isEmpty ? "Casa mea" : n
+        if Self.cuRecunoastere { recunoastere.porneste() }
+        pas = .gata
+    }
+
+    func inchideEtajul() {
+        recunoastere.opreste()
+        sesiune.pause()
+        camere = []
+        cerere = nil
+        local = nil
+        pas = .asteapta
+    }
+
+    /// Joins the rooms, saves the 3D model on the phone and opens it.
+    func vedePlanul() async {
+        guard !camere.isEmpty else { return }
+        salvez = true
+        defer { salvez = false }
+        do {
+            planDeschis = try await Planuri.salveaza(camere, nume: local ?? cerere?.nume ?? "Plan")
+        } catch {
+            pas = .eroare("Planul 3D nu s-a putut face: \(error.localizedDescription)")
+        }
     }
 
     func verifica() async {
@@ -101,7 +141,8 @@ final class Stare: ObservableObject {
         guard let c = cerere, !camere.isEmpty else { return }
         pas = .trimit
         do {
-            let plan = try await Export.plan(camere, recunoscute: recunoastere.rezultat(), diagAi: recunoastere.diag())
+            let plan = try await Export.plan(camere, recunoscute: Self.cuRecunoastere ? recunoastere.rezultat() : [],
+                                             diagAi: recunoastere.diag())
             let corp = try JSONSerialization.data(withJSONObject: ["nume": c.nume, "plan": plan])
             var r = URLRequest(url: c.adresa)
             r.httpMethod = "POST"
