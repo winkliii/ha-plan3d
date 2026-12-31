@@ -217,6 +217,7 @@ export function deseneazaPlan(T, plan, opt = {}) {
         const lang = rp.find(o => acelasi.includes(o.c) && dist(o, a) < Math.max(o.d[0], o.d[2]) / 2 + 0.6);
         if (a.c === "table" && lang && lang.c === "storage" && lang.d[1] > 0.55 && lang.d[1] < 0.95 && !lang.felAles) { lang.c = "desk"; lang.felAles = true; }
         if (lang || a.c === "keyboard") scoase.add(a);
+      if (a.det && a.c === "table") scoase.add(a);  // masa YOLO doar transformă dulapul jos în birou, nu se desenează
       }
       // laptopul / monitorul stau pe masa de sub ele
       if (a.c === "laptop") a.c = "monitor";
@@ -809,7 +810,8 @@ export function aplicaCorectiile(plan) {
   const cor = (plan && plan.corectii) || {};
   const toate = {};
   // până la aplicația 0.3.1, ce găsea telefonul (LiDAR, recunoaștere) venea în alte coordonate decât planul → nu se desenează
-  const aliniat = !!(P.diag && Array.isArray(P.diag.aliniere));
+  // „Doar scanarea Apple” (butonul din card): fără nimic adăugat de recunoaștere / LiDAR
+  const aliniat = !!(P.diag && Array.isArray(P.diag.aliniere)) && !P.__doarApple;
   for (const k of LISTE_EL) toate[k] = (!aliniat && ["recunoscute", "geamuri_acoperis", "dulapuri"].includes(k) ? [] : (P[k] || [])).map((x, i) => Object.assign({}, x, { el: k + ":" + i }));
   const unde = { usa: "usi", fereastra: "ferestre", gol: "deschideri" };
   const jos = Math.min(...(P.pereti || []).filter(w => w.t && w.d).map(w => w.t[13] - w.d[1] / 2), 0);
@@ -833,7 +835,11 @@ export function aplicaCorectiile(plan) {
       // recunoașterea pe imagine spune CE e în cadru, nu UNDE: dulapurile, birourile, dușul, scara ies puse aleator
       // → rămân doar lucrurile mici, văzute de aproape (monitor, termostat, plantă, lampă); restul doar dacă e corectat de mână
       // găsite cu detectorul YOLO (chenar măsurat cu LiDAR, det = 1) rămân toate
-      if (!x.det && !["monitor", "thermostat", "plant", "lamp"].includes(x.c) && !(typeof c === "string" && c.startsWith("c:"))) continue;
+      // detectorul YOLO (det = 1) vede în casă paturi / frigidere / WC-uri care nu sunt → din el rămân doar monitorul,
+      // laptopul și planta (RoomPlan nu le are); masa doar ca semn pentru birou. Gaura scării vine din LiDAR (plasa podelei).
+      const bun = x.det ? ["monitor", "laptop", "plant", "table"] : ["monitor", "thermostat", "plant", "lamp", "golscara"];
+      if (!bun.includes(x.c) && !(typeof c === "string" && c.startsWith("c:"))) continue;
+      if (x.c === "golscara" && x.d) x.d = [Math.max(x.d[0], 0.9), x.d[1], Math.max(x.d[2], 2.2)];
     }
     if ((k === "obiecte" || k === "recunoscute") && typeof c === "string") {
       // părți despărțite cu „;”: c:<fel>, m:<x>,<z> (mutat, cm), intors
