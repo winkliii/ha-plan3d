@@ -3,7 +3,7 @@
 // de o singură folosință (plan3d/cod) și deschide aplicația pe telefon. Merge și cu un fișier GLB / OBJ (config modele: [{nume, url}]).
 // Config: type: custom:plan3d-card, id: casa, titlu, inaltime: 560, taietura: 80, doar_iconite, fara_comutare, puncte: [{e, m, p:[x,y,z], n}].
 // Punctele se pun din card: „✎ Pune entități” → clic pe plan → alegi entitatea → „Salvează” (scrie în configul tabloului).
-const P3_VER = "0.2.18";
+const P3_VER = "0.2.19";
 const P3_COMUTA = ["light", "switch", "input_boolean", "fan"];
 const P3_DOMENII = ["light", "switch", "input_boolean", "fan", "sensor", "binary_sensor", "climate", "cover", "lock", "media_player", "camera", "valve"];
 const P3_ICON = { light: "mdi:lightbulb", switch: "mdi:toggle-switch-variant", input_boolean: "mdi:toggle-switch-variant", fan: "mdi:fan",
@@ -108,7 +108,7 @@ class Plan3dCard extends HTMLElement {
       <div class="bar"><div class="tit"><ha-icon icon="mdi:floor-plan"></ha-icon>${this._esc(this._c.titlu || "Plan 3D")}</div>
         <span class="et"></span>
         <button data-v="sus" title="Privire de sus">⬒ Sus</button><button data-v="3d" title="Privire din colț">◈ 3D</button>
-        <button class="b-ap" title="Pune pe plan și ce a recunoscut telefonul în imagine (monitoare, plante, termostate, gaura scării, geamuri de acoperiș). Poate greși.">✨ Recunoaștere (Beta)</button><button class="b-sc" hidden>📱 Scanează</button><button class="b-co" hidden>🛠 Corectează planul</button><button class="b-ed">✎ Pune entități</button></div>
+        <button class="b-ru" title="Arată lungimea pereților și lățimea ușilor și ferestrelor, măsurate de LiDAR">📏 Ruletă</button><button class="b-ap" title="Pune pe plan și ce a recunoscut telefonul în imagine (monitoare, plante, termostate, gaura scării, geamuri de acoperiș). Poate greși.">✨ Recunoaștere (Beta)</button><button class="b-sc" hidden>📱 Scanează</button><button class="b-co" hidden>🛠 Corectează planul</button><button class="b-ed">✎ Pune entități</button></div>
       <div class="sc" style="height:${h}px"><div class="lay"></div><div class="msg">Se încarcă planul…</div></div>
       <div class="ft"><span>Tăietură pereți</span><input type="range" class="taie" min="0" max="100" value="${this._c.taietura ?? 55}"><span class="tv"></span>
         <span class="nota edn" hidden>Clic pe plan unde e aparatul, apoi alege entitatea. Clic pe o etichetă = o scoți.</span>
@@ -124,6 +124,10 @@ class Plan3dCard extends HTMLElement {
     r.querySelector(".b-co").onclick = () => this._comutaCorectarea();
     // implicit doar planul măsurat de Apple; recunoașterea din imagine se pornește de mână (Beta)
     this._doarApple = this._c.recunoastere !== true && localStorage.getItem("plan3d_recunoastere") !== "1";
+    this._ruleta = localStorage.getItem("plan3d_ruleta") === "1";
+    const bRu = r.querySelector(".b-ru");
+    bRu.classList.toggle("on", this._ruleta);
+    bRu.onclick = () => { this._ruleta = !this._ruleta; localStorage.setItem("plan3d_ruleta", this._ruleta ? "1" : "0"); bRu.classList.toggle("on", this._ruleta); this._redesenRp && this._redesenRp(); };
     const bAp = r.querySelector(".b-ap");
     const arataAp = () => bAp.classList.toggle("on", !this._doarApple);
     arataAp();
@@ -309,7 +313,7 @@ class Plan3dCard extends HTMLElement {
     const pl = this._planRp || {};
     this._hRp = Math.max(1, ...(pl.pereti || []).map(w => (w.d && w.d[1]) || 0));
     const taie = this._taie >= 100 ? null : this._hRp * (this._taie / 100);
-    const r = this._desen(this._T, this._doarApple ? Object.assign({}, pl, { __doarApple: true }) : pl, { taie });
+    const r = this._desen(this._T, this._doarApple ? Object.assign({}, pl, { __doarApple: true }) : pl, { taie, cote: this._ruleta });
     this._loc = r.continut;
     return r.grup;
   }

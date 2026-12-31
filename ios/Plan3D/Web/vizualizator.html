@@ -36,7 +36,7 @@ scena.add(soare); scena.add(soare.target);
 const cam = new T.PerspectiveCamera(45, 1, 0.05, 500);
 const ctl = new T.OrbitControls(cam, ren.domElement);
 ctl.enableDamping = true;
-let etichete = [], loc = null;
+let etichete = [], loc = null, grupPlan = null, ultim = null, prima = true;
 const v3 = new T.Vector3();
 
 function dim() {
@@ -60,11 +60,14 @@ function bucla() {
 
 // chemat din aplicație: window.puneplan(planul, { recunoastere: bool })
 window.punePlan = (plan, opt = {}) => {
+  ultim = { plan, opt };
   try {
+    if (grupPlan) { scena.remove(grupPlan); grupPlan.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+    for (const e of etichete) e.d.remove();
     const p = opt.recunoastere ? plan : Object.assign({}, plan, { __doarApple: true });
     const hMax = Math.max(1, ...(plan.pereti || []).map(w => (w.d && w.d[1]) || 0));
-    const r = deseneazaPlan(T, p, { taie: hMax * 0.55 });
-    loc = r.continut;
+    const r = deseneazaPlan(T, p, { taie: hMax * 0.55, cote: !!opt.ruleta });
+    loc = r.continut; grupPlan = r.grup;
     scena.add(r.grup); r.grup.updateMatrixWorld(true);
     const box = new T.Box3().setFromObject(r.grup, true), c = box.getCenter(new T.Vector3()), s = box.getSize(new T.Vector3());
     const rr = Math.max(s.x, s.z) * 0.75 + 1;
@@ -72,9 +75,12 @@ window.punePlan = (plan, opt = {}) => {
     const sc2 = soare.shadow.camera; sc2.left = sc2.bottom = -rr; sc2.right = sc2.top = rr; sc2.near = 0.5; sc2.far = rr * 4; sc2.updateProjectionMatrix();
     // pe telefonul ținut vertical planul trebuie să încapă pe lățime
     const d = Math.max(s.x, s.z, 3) * 0.95 / Math.min(1, (innerWidth / innerHeight) * 1.4);
-    ctl.target.copy(c);
-    cam.position.set(c.x + d * 0.75, c.y + d * 0.9, c.z + d * 0.9);
-    cam.near = d / 200; cam.far = d * 20; cam.updateProjectionMatrix();
+    if (prima) {
+      ctl.target.copy(c);
+      cam.position.set(c.x + d * 0.75, c.y + d * 0.9, c.z + d * 0.9);
+      cam.near = d / 200; cam.far = d * 20; cam.updateProjectionMatrix();
+      prima = false;
+    }
     etichete = (plan.camere || []).filter(k => Array.isArray(k.c)).map(k => {
       const el = document.createElement("div"); el.className = "cam"; el.textContent = k.nume; lay.appendChild(el);
       return { d: el, p: k.c };
@@ -84,6 +90,8 @@ window.punePlan = (plan, opt = {}) => {
     msg.textContent = "Planul nu s-a putut desena: " + (e.message || e);
   }
 };
+// ruleta pornită / oprită din aplicație: planul se redesenează, privirea rămâne
+window.ruleta = on => { if (ultim) window.punePlan(ultim.plan, Object.assign({}, ultim.opt, { ruleta: on })); };
 bucla();
 window.webkit?.messageHandlers?.gata?.postMessage(1);
 </script>

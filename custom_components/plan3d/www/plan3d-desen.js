@@ -397,6 +397,45 @@ export function deseneazaPlan(T, plan, opt = {}) {
   const box = new T.Box3().setFromObject(continut, true);
   const c = box.getCenter(new T.Vector3());
   continut.position.set(-c.x, -yPodea, -c.z);
+  // ruleta: lungimea fiecărui perete (și lățimea ușilor / ferestrelor), măsurată de LiDAR, scrisă deasupra lui
+  if (opt.cote) {
+    const eticheta = (text, mic) => {
+      const cv = document.createElement("canvas"), cx = cv.getContext("2d"), px = mic ? 34 : 44;
+      cx.font = `600 ${px}px -apple-system, system-ui, sans-serif`;
+      const lw = Math.ceil(cx.measureText(text).width) + 28;
+      cv.width = lw; cv.height = px + 22;
+      cx.font = `600 ${px}px -apple-system, system-ui, sans-serif`;
+      cx.fillStyle = mic ? "rgba(83,74,183,.92)" : "rgba(28,28,30,.88)";
+      const r = cv.height / 2;
+      cx.beginPath(); cx.roundRect(0, 0, lw, cv.height, r); cx.fill();
+      cx.fillStyle = "#fff"; cx.textBaseline = "middle"; cx.textAlign = "center";
+      cx.fillText(text, lw / 2, cv.height / 2 + 1);
+      const tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 4;
+      const inalt = mic ? 0.22 : 0.3;
+      const pl = new T.Mesh(new T.PlaneGeometry(inalt * lw / cv.height, inalt),
+        new T.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, toneMapped: false }));
+      pl.renderOrder = 10;
+      return pl;
+    };
+    // plăcuța culcată, de-a lungul peretelui (se citește de sus și din colț)
+    const aseaza = (pl, t, y) => {
+      pl.position.set(t[12], y, t[14]);
+      let a = Math.atan2(-t[2], t[0]);
+      if (Math.cos(a) < -0.01) a += Math.PI;
+      pl.rotation.set(-Math.PI / 2, 0, a, "YXZ");
+      pl.rotation.order = "YXZ"; pl.rotation.y = a; pl.rotation.x = -Math.PI / 2; pl.rotation.z = 0;
+    };
+    const m = v => v.toFixed(2).replace(".", ",") + " m";
+    for (const w of plan.pereti || []) {
+      if (!w.t || !w.d || w.fel === "grinda" || w.d[0] < 0.3) continue;
+      const sus = Math.min(w.t[13] + w.d[1] / 2, taieY) + 0.12;
+      const sp = eticheta(m(w.d[0]), false); aseaza(sp, w.t, sus); continut.add(sp);
+    }
+    for (const u of [...(plan.usi || []), ...(plan.ferestre || [])]) {
+      if (!u.t || !u.d) continue;
+      const sp = eticheta(m(u.d[0]), true); aseaza(sp, u.t, Math.min(u.t[13] + u.d[1] / 2, taieY) + 0.3); continut.add(sp);
+    }
+  }
   grup.updateMatrixWorld(true);
   return { grup, continut, yPodea };
 }

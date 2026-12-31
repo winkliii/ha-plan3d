@@ -6,8 +6,9 @@ import WebKit
 /// (ES modules do not load from file://).
 struct VizualizarePlan: UIViewRepresentable {
     let plan: [String: Any]
+    var ruleta = false
 
-    func makeCoordinator() -> Coord { Coord(plan) }
+    func makeCoordinator() -> Coord { let c = Coord(plan); c.ruleta = ruleta; return c }
 
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
@@ -22,17 +23,23 @@ struct VizualizarePlan: UIViewRepresentable {
         return w
     }
 
-    func updateUIView(_ w: WKWebView, context: Context) {}
+    func updateUIView(_ w: WKWebView, context: Context) {
+        guard context.coordinator.ruleta != ruleta else { return }
+        context.coordinator.ruleta = ruleta
+        if context.coordinator.gata { w.evaluateJavaScript("window.ruleta(\(ruleta))") }
+    }
 
     final class Coord: NSObject, WKScriptMessageHandler {
         let plan: [String: Any]
         weak var web: WKWebView?
+        var ruleta = false, gata = false
         init(_ p: [String: Any]) { plan = p }
 
         func userContentController(_ u: WKUserContentController, didReceive m: WKScriptMessage) {
             guard let d = try? JSONSerialization.data(withJSONObject: plan), let s = String(data: d, encoding: .utf8) else { return }
             let beta = UserDefaults.standard.bool(forKey: "recunoastereBeta")
-            web?.evaluateJavaScript("window.punePlan(\(s), { recunoastere: \(beta) })")
+            gata = true
+            web?.evaluateJavaScript("window.punePlan(\(s), { recunoastere: \(beta), ruleta: \(ruleta) })")
         }
     }
 
@@ -63,16 +70,21 @@ struct EcranPlan: View {
     let usdz: URL?
     let titlu: String
     @State private var ar = false
+    @AppStorage("ruleta") private var ruleta = false
     @Environment(\.dismiss) private var inchide
 
     var body: some View {
         NavigationStack {
-            VizualizarePlan(plan: plan)
+            VizualizarePlan(plan: plan, ruleta: ruleta)
                 .ignoresSafeArea(edges: .bottom)
                 .navigationTitle(titlu)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { Button("Închide") { inchide() } }
+                    ToolbarItem(placement: .bottomBar) {
+                        Toggle(isOn: $ruleta) { Label("Ruletă (dimensiuni)", systemImage: "ruler") }
+                            .toggleStyle(.button)
+                    }
                     if let usdz {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button { ar = true } label: { Label("AR și trimitere", systemImage: "arkit") }

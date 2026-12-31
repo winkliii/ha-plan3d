@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "plan3d"
-VERSION = "0.2.18"
+VERSION = "0.2.19"
 
 STORAGE_VERSION = 1
 STORAGE_KEY = DOMAIN
