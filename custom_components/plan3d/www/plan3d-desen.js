@@ -198,6 +198,11 @@ export function deseneazaPlan(T, plan, opt = {}) {
   for (const o of obiecte) if (o.c === "stairs" && !o.felAles && o.d && o.d[1] < 0.25) {
     o.c = "golscara"; o.d = [Math.max(o.d[0], 0.8), 0.9, Math.max(o.d[2], 0.8)];
   }
+  // „masa” îngustă (≤ 0,7 m) de lângă golul scării = balustrada scării văzută de Apple ca masă (hol etaj, 31.12)
+  for (const o of obiecte) if (o.c === "table" && !o.felAles && o.d && o.d[2] <= 0.7 && o.t &&
+      obiecte.some(s => s.c === "golscara" && s.t && Math.hypot(s.t[12] - o.t[12], s.t[14] - o.t[14]) < 2.2)) {
+    o.c = "railing"; o.d = [o.d[0], 0.95, 0.05];
+  }
   // ce a recunoscut telefonul din imagine (Apple Vision): îmbină cu ce a dat RoomPlan
   {
     const dist = (a, b) => Math.hypot(a.t[12] - b.t[12], a.t[14] - b.t[14]);
@@ -601,13 +606,18 @@ function mobila(T, M, cat, d, fata, a = []) {
       break;
     }
     case "golscara": {
-      // gol în podea pentru scara spre parter: negru, cu balustradă pe margini
-      piesa(T, g, new T.BoxGeometry(w, 0.01, l), M("#14161a", { roughness: 1 }), 0, jos + 0.012, 0);
-      for (let i = 1; i <= 5; i++) piesa(T, g, new T.BoxGeometry(w * 0.9, 0.005, l / 7), M("#2c3036"), 0, jos + 0.02, Z(-l / 2 + l * i / 6));
+      // gol în podea pentru scara spre parter: trepte care coboară (se văd prin gol) și balustradă cu multe stinghii
+      // (înainte: placă neagră + o bară la 0,9 m pe 4 picioare → arăta ca o masă neagră)
+      piesa(T, g, new T.BoxGeometry(w + 0.06, 0.02, l + 0.06), M("#3a3d42"), 0, jos + 0.01, 0);
+      const nT = 8;
+      for (let i = 0; i < nT; i++) {
+        const y = jos - 0.04 - i * 0.17;
+        piesa(T, g, new T.BoxGeometry(w * 0.94, 0.04, l / nT), M(i % 2 ? "#bfb6a6" : "#cdc4b5"), 0, y, Z(-l / 2 + (l / nT) * (i + 0.5)));
+      }
       const bal = M("#8b9097", { metalness: 0.5, roughness: 0.4 });
-      piesa(T, g, new T.BoxGeometry(0.04, 0.04, l), bal, -w / 2, jos + 0.9, 0);
-      piesa(T, g, new T.BoxGeometry(w, 0.04, 0.04), bal, 0, jos + 0.9, Z(-l / 2));
-      for (let k = 0; k <= 4; k++) piesa(T, g, new T.BoxGeometry(0.025, 0.9, 0.025), bal, -w / 2, jos + 0.45, -l / 2 + l * k / 4);
+      piesa(T, g, new T.BoxGeometry(0.05, 0.05, l), bal, -w / 2, jos + 0.95, 0);
+      const nS = Math.max(6, Math.round(l / 0.12));
+      for (let k = 0; k <= nS; k++) piesa(T, g, new T.BoxGeometry(0.018, 0.95, 0.018), bal, -w / 2, jos + 0.475, -l / 2 + l * k / nS);
       break;
     }
     case "stairs": {
