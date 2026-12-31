@@ -16,6 +16,11 @@ enum Planuri {
         var id: URL { url }
         var nume: String { url.deletingPathExtension().lastPathComponent }
         var data: Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+        /// The plan in the Home Assistant format (drawn like the card), saved next to the 3D model.
+        var desen: [String: Any]? {
+            guard let d = try? Data(contentsOf: url.deletingPathExtension().appendingPathExtension("plan3d.json")) else { return nil }
+            return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+        }
     }
 
     static func toate() -> [Plan] {
@@ -24,7 +29,7 @@ enum Planuri {
     }
 
     /// Joins the rooms into one floor (same as for Home Assistant) and saves it as a 3D model.
-    static func salveaza(_ camere: [CameraScanata], nume: String) async throws -> URL {
+    static func salveaza(_ camere: [CameraScanata], nume: String, desen: [String: Any]? = nil) async throws -> URL {
         let builder = StructureBuilder(options: [.beautifyObjects])
         let s = try await builder.capturedStructure(from: camere.map(\.camera))
         let f = DateFormatter()
@@ -35,12 +40,14 @@ enum Planuri {
         try? FileManager.default.removeItem(at: usdz)
         try s.export(to: usdz, exportOptions: .parametric)
         if let json = try? JSONEncoder().encode(s) { try? json.write(to: dosar.appending(path: baza + ".json")) }
+        if let desen, let d = try? JSONSerialization.data(withJSONObject: desen) { try? d.write(to: dosar.appending(path: baza + ".plan3d.json")) }
         return usdz
     }
 
     static func sterge(_ p: Plan) {
         try? FileManager.default.removeItem(at: p.url)
         try? FileManager.default.removeItem(at: p.url.deletingPathExtension().appendingPathExtension("json"))
+        try? FileManager.default.removeItem(at: p.url.deletingPathExtension().appendingPathExtension("plan3d.json"))
     }
 }
 
@@ -88,7 +95,9 @@ struct EcranPlanuri: View {
         }
         .navigationTitle("Planurile mele")
         .onAppear { planuri = Planuri.toate() }
-        .sheet(item: $deschis) { p in Vizualizare(url: p.url).ignoresSafeArea() }
+        .fullScreenCover(item: $deschis) { p in
+            if let d = p.desen { EcranPlan(plan: d, usdz: p.url, titlu: p.nume) } else { Vizualizare(url: p.url).ignoresSafeArea() }
+        }
     }
 }
 

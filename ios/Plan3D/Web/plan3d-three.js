@@ -1,0 +1,1 @@
+../../../custom_components/plan3d/www/plan3d-three.js

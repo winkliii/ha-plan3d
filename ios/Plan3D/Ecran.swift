@@ -33,8 +33,8 @@ struct Ecran: View {
                 }
             }
         }
-        .sheet(isPresented: Binding(get: { s.planDeschis != nil }, set: { if !$0 { s.planDeschis = nil } })) {
-            if let u = s.planDeschis { Vizualizare(url: u).ignoresSafeArea() }
+        .fullScreenCover(isPresented: Binding(get: { s.planDeschis != nil }, set: { if !$0 { s.planDeschis = nil } })) {
+            if let p = s.planDeschis { EcranPlan(plan: p.desen, usdz: p.usdz, titlu: s.local ?? s.cerere?.nume ?? "Plan 3D") }
         }
         .alert("Cum se numește casa sau etajul?", isPresented: $cerNumeEtaj) {
             TextField("Casa mea, Parter, Etaj…", text: $numeEtaj)
@@ -94,7 +94,7 @@ struct Ecran: View {
                     }
                     .disabled(s.salvez || s.pas == .trimit)
                 } footer: {
-                    Text("Planul se rotește cu degetul și se poate pune în cameră (AR). Cu butonul de trimitere îl salvezi în Fișiere sau îl trimiți ca model 3D (USDZ).")
+                    Text("Planul arată ca în Home Assistant și se rotește cu degetul. Din „AR și trimitere” îl pui în cameră (AR) sau îl trimiți ca model 3D (USDZ).")
                 }
             }
             if s.pas == .gata || s.pas == .trimit || (s.camere.count > 0 && !isTrimis) {

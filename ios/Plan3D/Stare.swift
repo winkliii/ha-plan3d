@@ -23,7 +23,7 @@ final class Stare: ObservableObject {
     @Published var gasiteAcum = Gasite()
     /// Scanning without Home Assistant: the floor's name (the plan stays on the phone, as a 3D model).
     @Published var local: String?
-    @Published var planDeschis: URL?
+    @Published var planDeschis: (usdz: URL, desen: [String: Any])?
     @Published var salvez = false
     /// Object recognition on the camera picture (Settings → Beta); off by default.
     static var cuRecunoastere: Bool { UserDefaults.standard.bool(forKey: "recunoastereBeta") }
@@ -81,7 +81,10 @@ final class Stare: ObservableObject {
         salvez = true
         defer { salvez = false }
         do {
-            planDeschis = try await Planuri.salveaza(camere, nume: local ?? cerere?.nume ?? "Plan")
+            let desen = try await Export.plan(camere, recunoscute: Self.cuRecunoastere ? recunoastere.rezultat() : [],
+                                              diagAi: recunoastere.diag())
+            let u = try await Planuri.salveaza(camere, nume: local ?? cerere?.nume ?? "Plan", desen: desen)
+            planDeschis = (u, desen)
         } catch {
             pas = .eroare("Planul 3D nu s-a putut face: \(error.localizedDescription)")
         }

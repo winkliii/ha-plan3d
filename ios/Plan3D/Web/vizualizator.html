@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ro"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<style>
+  :root { color-scheme: light dark; --fond: #f2f2f7; --text: #1c1c1e; --eticheta: rgba(255,255,255,.88); }
+  @media (prefers-color-scheme: dark) { :root { --fond: #1c1c1e; --text: #f2f2f7; --eticheta: rgba(44,44,46,.9); } }
+  html, body { margin: 0; height: 100%; background: var(--fond); color: var(--text); font: 13px -apple-system, system-ui, sans-serif; overflow: hidden; -webkit-user-select: none; user-select: none; }
+  #sc { position: fixed; inset: 0; touch-action: none; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .cam { position: absolute; transform: translate(-50%, -50%); background: var(--eticheta); padding: 2px 8px; border-radius: 10px; font-weight: 600; white-space: nowrap; pointer-events: none; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+  #msg[hidden] { display: none; }
+  #msg { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; }
+</style>
+</head><body>
+<div id="sc"></div><div id="lay"></div><div id="msg">Se încarcă planul…</div>
+<script type="module">
+// Același desen ca în cardul din Home Assistant (plan3d-desen.js + three.js), cu planul trimis de aplicație.
+import * as T from "./plan3d-three.js";
+import { deseneazaPlan } from "./plan3d-desen.js";
+
+const sc = document.getElementById("sc"), lay = document.getElementById("lay"), msg = document.getElementById("msg");
+const ren = new T.WebGLRenderer({ antialias: true, alpha: true });
+ren.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+ren.outputColorSpace = T.SRGBColorSpace;
+ren.toneMapping = T.ACESFilmicToneMapping; ren.toneMappingExposure = 1.05;
+ren.shadowMap.enabled = true; ren.shadowMap.type = T.PCFSoftShadowMap;
+sc.appendChild(ren.domElement);
+const scena = new T.Scene();
+scena.environment = new T.PMREMGenerator(ren).fromScene(new T.RoomEnvironment(), 0.04).texture;
+scena.environmentIntensity = 0.55;
+scena.add(new T.HemisphereLight(0xffffff, 0x8a8070, 0.9));
+const soare = new T.DirectionalLight(0xfff4e6, 2.2);
+soare.castShadow = true; soare.shadow.mapSize.set(2048, 2048); soare.shadow.bias = -0.0004; soare.shadow.normalBias = 0.02;
+scena.add(soare); scena.add(soare.target);
+const cam = new T.PerspectiveCamera(45, 1, 0.05, 500);
+const ctl = new T.OrbitControls(cam, ren.domElement);
+ctl.enableDamping = true;
+let etichete = [], loc = null;
+const v3 = new T.Vector3();
+
+function dim() {
+  const w = innerWidth, h = innerHeight;
+  ren.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+}
+addEventListener("resize", dim); dim();
+
+function bucla() {
+  requestAnimationFrame(bucla);
+  ctl.update();
+  ren.render(scena, cam);
+  for (const e of etichete) {
+    v3.fromArray(e.p); if (loc) loc.localToWorld(v3);
+    v3.project(cam);
+    e.d.style.display = v3.z > 1 ? "none" : "";
+    e.d.style.left = ((v3.x + 1) / 2 * innerWidth) + "px";
+    e.d.style.top = ((1 - v3.y) / 2 * innerHeight) + "px";
+  }
+}
+
+// chemat din aplicație: window.puneplan(planul, { recunoastere: bool })
+window.punePlan = (plan, opt = {}) => {
+  try {
+    const p = opt.recunoastere ? plan : Object.assign({}, plan, { __doarApple: true });
+    const hMax = Math.max(1, ...(plan.pereti || []).map(w => (w.d && w.d[1]) || 0));
+    const r = deseneazaPlan(T, p, { taie: hMax * 0.55 });
+    loc = r.continut;
+    scena.add(r.grup); r.grup.updateMatrixWorld(true);
+    const box = new T.Box3().setFromObject(r.grup, true), c = box.getCenter(new T.Vector3()), s = box.getSize(new T.Vector3());
+    const rr = Math.max(s.x, s.z) * 0.75 + 1;
+    soare.target.position.copy(c); soare.position.set(c.x + rr * 0.6, c.y + rr * 1.6, c.z + rr * 0.35);
+    const sc2 = soare.shadow.camera; sc2.left = sc2.bottom = -rr; sc2.right = sc2.top = rr; sc2.near = 0.5; sc2.far = rr * 4; sc2.updateProjectionMatrix();
+    // pe telefonul ținut vertical planul trebuie să încapă pe lățime
+    const d = Math.max(s.x, s.z, 3) * 0.95 / Math.min(1, (innerWidth / innerHeight) * 1.4);
+    ctl.target.copy(c);
+    cam.position.set(c.x + d * 0.75, c.y + d * 0.9, c.z + d * 0.9);
+    cam.near = d / 200; cam.far = d * 20; cam.updateProjectionMatrix();
+    etichete = (plan.camere || []).filter(k => Array.isArray(k.c)).map(k => {
+      const el = document.createElement("div"); el.className = "cam"; el.textContent = k.nume; lay.appendChild(el);
+      return { d: el, p: k.c };
+    });
+    msg.hidden = true;
+  } catch (e) {
+    msg.textContent = "Planul nu s-a putut desena: " + (e.message || e);
+  }
+};
+bucla();
+window.webkit?.messageHandlers?.gata?.postMessage(1);
+</script>
+</body></html>
