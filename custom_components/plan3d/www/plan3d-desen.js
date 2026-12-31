@@ -839,7 +839,12 @@ export function aplicaCorectiile(plan) {
       // laptopul și planta (RoomPlan nu le are); masa doar ca semn pentru birou. Gaura scării vine din LiDAR (plasa podelei).
       const bun = x.det ? ["monitor", "laptop", "plant", "table"] : ["monitor", "thermostat", "plant", "lamp", "golscara"];
       if (!bun.includes(x.c) && !(typeof c === "string" && c.startsWith("c:"))) continue;
-      if (x.c === "golscara" && x.d) x.d = [Math.max(x.d[0], 0.9), x.d[1], Math.max(x.d[2], 2.2)];
+      // gaura scării din plasa LiDAR: doar dacă bucata găsită are chiar mărimea unei scări (altfel e o pată de podea
+      // văzută mai jos — pusă aiurea pe scanarea din 31.12: 0,6 × 1,2 m, pe hol, în diagonală)
+      if (x.c === "golscara" && !(typeof c === "string" && c.includes("m:"))) {
+        const [a1, , a2] = x.d || [0, 0, 0];
+        if (Math.min(a1, a2) < 0.75 || Math.max(a1, a2) < 1.8 || a1 * a2 < 1.5) continue;
+      }
     }
     if ((k === "obiecte" || k === "recunoscute") && typeof c === "string") {
       // părți despărțite cu „;”: c:<fel>, m:<x>,<z> (mutat, cm), intors
